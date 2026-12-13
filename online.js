@@ -151,7 +151,7 @@
     cache = {
       shooters: shooterRows.map(row => ({ id: row.id, name: row.name, club: clubName(row.club_id), photoUrl: publicFile("profile-photos", row.photo_url), remote: true, disciplines: { pistol: null, revolver: null } })),
       results,
-      leagueResults: { [leagueId]: results },
+      leagueResults: { ...cache.leagueResults, [leagueId]: results },
       posts: postRows.map(row => ({ id: row.id, title: row.title, category: row.category, round: row.round_id, excerpt: row.excerpt, content: row.content, customImage: publicFile("post-images", row.image_path), image: "none", author: row.author_name, date: row.published_at.slice(0, 10), readTime: Math.max(1, Math.ceil(row.content.split(/\s+/).length / 180)), remote: true })),
       events: eventRows.map(row => ({ id: row.id, title: row.title, subtitle: row.subtitle, date: row.event_date || "", time: row.event_time || "", location: row.location, discipline: row.discipline, description: row.description, status: row.status, remote: true })),
       messages,
