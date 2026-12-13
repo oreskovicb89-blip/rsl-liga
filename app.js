@@ -342,7 +342,7 @@
 
   function leagueResultCount(leagueId) {
     const local = leagueId === "rsl" ? store.get("results", {}) : store.get(`results_${leagueId}`, {});
-    const remote = leagueId === "rsl" ? onlineCache().results : onlineCache().leagueResults?.[leagueId];
+    const remote = onlineCache().leagueResults?.[leagueId] || (leagueId === activeLeagueId() ? onlineCache().results : undefined);
     if (!remote && !Object.keys(local).length) return leagueId === "rsl" ? 47 : "—";
     const results = leagueId === activeLeagueId() ? getResults() : (remote || local);
     return Object.values(results).reduce((sum, round) => sum + Object.values(round).reduce((roundSum, entry) => roundSum + Object.values(entry).filter(result => result && Number.isFinite(result.total)).length, 0), 0);
