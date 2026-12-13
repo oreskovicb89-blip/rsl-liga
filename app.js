@@ -781,7 +781,7 @@
   }
 
   async function shareUrl() {
-    if (!["localhost", "127.0.0.1"].includes(location.hostname)) return location.origin;
+    if (!["localhost", "127.0.0.1"].includes(location.hostname)) return location.href.split("#")[0].split("?")[0];
     try {
       const response = await fetch("wifi-info.json", { cache: "no-store" });
       if (response.ok) return (await response.json()).url;
@@ -1214,7 +1214,3 @@
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
   render();
 })();
-shareUrl = async function() {
-  if (!["localhost", "127.0.0.1"].includes(location.hostname)) return location.href.split("#")[0].split("?")[0];
-  return location.origin;
-}
