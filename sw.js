@@ -1,4 +1,4 @@
-const CACHE = "rsl-v4";
+const CACHE = "rsl-v5";
 const CORE = ["./", "./index.html", "./styles.css", "./data.js", "./online-config.js", "./online.js", "./app.js", "./manifest.webmanifest", "./assets/qrcode.min.js", "./assets/liga-logo.jpeg", "./assets/liga-plakat.jpeg", "./assets/rsl-180.png", "./assets/rsl-192.png", "./assets/rsl-512.png", "./assets/svarog.png", "./assets/gsk-rijeka.png", "./assets/protector.png", "./assets/sk-rijeka.png", "./assets/rjecina.png"];
 
 self.addEventListener("install", event => {

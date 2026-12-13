@@ -22,7 +22,9 @@ insert into public.admin_members (user_id)
 values ('UUID-ADMINISTRATORSKOG-RACUNA');
 ```
 
-Shema sadrži klubove, natjecatelje, kola, rezultate, objave, događaje, poruke, dokumente, administratorske ovlasti i Storage bucketove za slike i dokumente. `online-config.example.js` predložak je za podatke projekta; ne sadrži stvarne ključeve.
+Shema sadrži klubove, natjecatelje, lige i kupove, kola, rezultate, objave, događaje, poruke, dokumente, administratorske ovlasti i Storage bucketove za slike i dokumente. Rezultati i sadržaji odvojeni su stupcem `league_id`, a profili natjecatelja zajednički su svim ligama. Kod postojeće instalacije bez tablice `leagues` pokreni `supabase/multi-league.sql`; nova instalacija koristi samo ažurirani `supabase/schema.sql`.
+
+`online-config.example.js` predložak je za podatke projekta; ne sadrži stvarne ključeve.
 
 Nakon pripreme projekta:
 
@@ -32,4 +34,6 @@ Nakon pripreme projekta:
 4. Odaberi **Sinkroniziraj** za dohvat podataka ili **Prenesi lokalne podatke** za početni prijenos natjecatelja, rezultata, zapisa i događaja.
 5. Nakon toga novi unosi automatski koriste online bazu, a lokalna kopija ostaje kao rezerva.
 
-Sinkronizacija lokalne aplikacije sa Supabase projektom nije aktivna dok se ne unesu stvarni projekt i ključevi. Lokalni motor i lokalna pohrana rade neovisno o Supabaseu. Tajni `service_role` ključ ne smije se nikada staviti u aplikaciju ili GitHub repozitorij.
+Ako projekt već nije upisan u `online-config.js`, sinkronizacija nije aktivna dok se ne unesu stvarni projekt i javni ključ. Lokalni motor i lokalna pohrana rade neovisno o Supabaseu. Tajni `service_role` ključ ne smije se nikada staviti u aplikaciju ili GitHub repozitorij.
+
+Lokalni agent u **Administracija → Agent** prihvaća jednog ili više natjecatelja, svakog u zasebnom retku. Primjer: `Alen Grbac, pištolj 90 95, revolver 92 96, 2. kolo`. Nakon analize obavezno provjeri pregled prije spremanja. Ispisi ljestvica, članova i rezultata kola formatirani su za A4 i mogu se spremiti kao PDF kroz izbornik ispisa preglednika.

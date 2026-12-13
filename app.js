@@ -8,6 +8,7 @@
   const routes = {
     pregled: { label: "Pregled", icon: "grid", eyebrow: "RIJEČKA STRELJAČKA LIGA", title: "RSL" },
     liga: { label: "Riječka liga", icon: "trophy", eyebrow: "SEZONA 2026./2027.", title: "Riječka streljačka liga" },
+    lige: { label: "Lige i kupovi", icon: "medal", eyebrow: "UPRAVLJANJE NATJECANJIMA", title: "Lige i kupovi" },
     statistika: { label: "Statistika", icon: "chart", eyebrow: "ANALITIKA LIGE", title: "Statistika i analitika" },
     natjecanja: { label: "Natjecanja", icon: "calendar", eyebrow: "KALENDAR LIGE", title: "Natjecanja" },
     administracija: { label: "Administracija", icon: "settings", eyebrow: "LOKALNI MOTOR LIGE", title: "Administracija RSL-a" },
@@ -35,7 +36,10 @@
     statsDiscipline: "overall",
     adminTab: "rezultati",
     adminRound: "1",
-    adminDiscipline: "pistol"
+    adminDiscipline: "pistol",
+    agentPreview: [],
+    agentListening: null,
+    printJob: null
   };
 
   const store = {
@@ -50,6 +54,17 @@
     }
   };
 
+  const DEFAULT_LEAGUE = { id: "rsl", name: "RSL", fullName: "Riječka streljačka liga", type: "Liga", season: "2026./2027.", rounds: 6, bestOf: 3, status: "Aktivna" };
+  const getLeagues = () => {
+    const leagues = new Map([["rsl", { ...DEFAULT_LEAGUE, ...store.get("league_overrides", {}).rsl }]]);
+    store.get("leagues", []).forEach(league => leagues.set(league.id, league));
+    (onlineCache().leagues || []).forEach(league => leagues.set(league.id, { ...leagues.get(league.id), ...league }));
+    return [...leagues.values()];
+  };
+  const activeLeagueId = () => store.get("active_league", "rsl");
+  const activeLeague = () => getLeagues().find(league => league.id === activeLeagueId()) || DEFAULT_LEAGUE;
+  const leagueTitle = () => activeLeague().fullName;
+
   const icon = (name, cls = "") => `<svg class="${cls}" aria-hidden="true"><use href="#i-${name}"></use></svg>`;
   const esc = (value = "") => String(value).replace(/[&<>'"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" })[c]);
   const slug = value => String(value).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
@@ -62,10 +77,14 @@
   const formatDate = (date, options = { day: "numeric", month: "long", year: "numeric" }) => date ? new Intl.DateTimeFormat("hr-HR", options).format(new Date(`${date}T12:00:00`)) : "Termin će biti objavljen";
   const formatScore = value => Number(value).toLocaleString("hr-HR");
   const onlineCache = () => window.RSL_ONLINE?.enabled() ? window.RSL_ONLINE.getCache() : { shooters: [], results: {}, posts: [], events: [], messages: {}, documents: [] };
-  const getPosts = () => [...store.get("posts", []), ...onlineCache().posts, ...DATA.posts].sort((a, b) => b.date.localeCompare(a.date));
-  const getEvents = () => [...store.get("events", []), ...onlineCache().events, ...DATA.events].sort((a, b) => b.date.localeCompare(a.date));
-  const getUploadedDocs = () => [...store.get("documents", []), ...onlineCache().documents];
-  const getMessages = channel => [...(onlineCache().messages[channel] || []), ...store.get(`chat_${channel}`, DATA.messages[channel] || [])];
+  const getPosts = () => [...store.get("posts", []), ...onlineCache().posts, ...DATA.posts].filter(post => (post.leagueId || "rsl") === activeLeagueId()).sort((a, b) => b.date.localeCompare(a.date));
+  const getEvents = () => [...store.get("events", []), ...onlineCache().events, ...DATA.events].filter(event => (event.leagueId || "rsl") === activeLeagueId()).sort((a, b) => b.date.localeCompare(a.date));
+  const getUploadedDocs = () => [...store.get("documents", []), ...onlineCache().documents].filter(doc => (doc.leagueId || "rsl") === activeLeagueId());
+  const getMessages = channel => {
+    const onlineChannel = channel === "liga" ? `league_${activeLeagueId()}` : channel;
+    const fallback = channel === "liga" && activeLeagueId() === "rsl" ? DATA.messages.liga : channel === "klub" ? (DATA.messages.klub || []) : [];
+    return [...(onlineCache().messages[onlineChannel] || []), ...store.get(`chat_${onlineChannel}`, fallback)];
+  };
 
   function getRoute() {
     const route = location.hash.replace(/^#\/?/, "").split("/")[0];
@@ -89,6 +108,9 @@
   }
 
   function renderNav() {
+    document.querySelector(".season-label").textContent = `SEZONA ${activeLeague().season}`;
+    document.querySelector(".season-mini strong").textContent = activeLeague().fullName;
+    document.querySelector(".season-mini span").textContent = `${activeLeague().rounds} kola · ${activeLeague().bestOf} najbolja se boduju`;
     document.getElementById("desktop-nav").innerHTML = routeOrder.map(route => `
       <button class="nav-link ${state.route === route ? "active" : ""}" data-route="${route}" ${state.route === route ? 'aria-current="page"' : ""}>
         ${icon(routes[route].icon)}<span>${routes[route].label}</span>${routes[route].badge ? `<span class="nav-badge">${routes[route].badge}</span>` : ""}
@@ -103,35 +125,59 @@
     state.route = getRoute();
     const route = routes[state.route];
     document.getElementById("page-eyebrow").textContent = route.eyebrow;
-    document.getElementById("page-title").textContent = route.title;
-    document.title = `${route.label} · RSL`;
+    document.getElementById("page-title").textContent = ["liga", "statistika", "administracija"].includes(state.route) ? leagueTitle() : route.title;
+    document.title = `${route.label} · ${activeLeague().name}`;
     renderNav();
-    const pages = { pregled: renderDashboard, liga: renderLeague, statistika: renderStatistics, natjecanja: renderEvents, administracija: renderAdmin, vijesti: renderNews, chat: renderChat, dokumenti: renderDocuments, natjecatelji: renderMembers, lokacije: renderLocations };
+    const pages = { pregled: renderDashboard, liga: renderLeague, lige: renderLeagues, statistika: renderStatistics, natjecanja: renderEvents, administracija: renderAdmin, vijesti: renderNews, chat: renderChat, dokumenti: renderDocuments, natjecatelji: renderMembers, lokacije: renderLocations };
     main.innerHTML = `<div class="page-enter">${pages[state.route]()}</div>`;
     main.scrollTop = 0;
     window.scrollTo({ top: 0, behavior: "instant" });
     if (state.route === "chat") scrollChat();
   }
 
-  const getShooters = () => {
+  const getShooters = (includeDeleted = false) => {
     const shooters = new Map();
+    const overrides = store.get("shooter_overrides", {});
+    const deleted = store.get("deleted_shooters", []);
     DATA.shooters.forEach(shooter => shooters.set(shooter.id, shooter));
     onlineCache().shooters.forEach(shooter => shooters.set(shooter.id, { ...shooters.get(shooter.id), ...shooter }));
     store.get("shooters", []).forEach(shooter => shooters.set(shooter.id, shooter));
-    return [...shooters.values()];
+    return [...shooters.values()]
+      .map(shooter => ({ ...shooter, ...overrides[shooter.id], deleted: deleted.includes(shooter.id) }))
+      .filter(shooter => includeDeleted || !shooter.deleted);
   };
   const getResults = () => {
-    const merged = JSON.parse(JSON.stringify(onlineCache().results || {}));
-    const local = store.get("results", {});
+    const merged = JSON.parse(JSON.stringify(activeLeagueId() === "rsl" ? (onlineCache().results || {}) : (onlineCache().leagueResults?.[activeLeagueId()] || {})));
+    const local = activeLeagueId() === "rsl" ? store.get("results", store.get("results_rsl", {})) : store.get(`results_${activeLeagueId()}`, {});
     Object.entries(local).forEach(([round, shooters]) => {
       merged[round] ||= {};
       Object.entries(shooters).forEach(([shooterId, disciplines]) => { merged[round][shooterId] = { ...merged[round][shooterId], ...disciplines }; });
     });
     return merged;
   };
+  const setLeagueResults = results => store.set(activeLeagueId() === "rsl" ? "results" : `results_${activeLeagueId()}`, results);
+  const getTeams = () => store.get(activeLeagueId() === "rsl" ? "teams" : `teams_${activeLeagueId()}`, []);
+  const setTeams = teams => store.set(activeLeagueId() === "rsl" ? "teams" : `teams_${activeLeagueId()}`, teams);
+
+  async function switchLeague(leagueId) {
+    if (!getLeagues().some(league => league.id === leagueId)) return;
+    store.set("active_league", leagueId);
+    state.round = "1";
+    state.adminRound = "1";
+    state.statsRound = "1";
+    state.channel = "liga";
+    state.agentPreview = [];
+    closeModal();
+    render();
+    if (window.RSL_ONLINE.enabled()) {
+      try { await window.RSL_ONLINE.pull(leagueId); render(); }
+      catch (error) { toast(`Online podaci nisu dohvaćeni: ${error.message}`); }
+    }
+  }
 
   function playedRounds() {
-    const rounds = new Set(["1"]);
+    const hasInitialRslResults = activeLeagueId() === "rsl" && getShooters().some(shooter => shooter.disciplines?.pistol || shooter.disciplines?.revolver);
+    const rounds = new Set(hasInitialRslResults ? ["1"] : []);
     Object.entries(getResults()).forEach(([round, shooters]) => {
       if (Object.values(shooters).some(entry => Object.values(entry).some(result => result && Number.isFinite(result.total)))) rounds.add(round);
     });
@@ -140,7 +186,7 @@
 
   function resultFor(shooter, discipline, round = "1") {
     const saved = getResults()[String(round)]?.[shooter.id] || {};
-    const disciplines = String(round) === "1" ? { ...shooter.disciplines, ...saved } : saved;
+    const disciplines = activeLeagueId() === "rsl" && String(round) === "1" ? { ...shooter.disciplines, ...saved } : saved;
     if (discipline === "overall") {
       const pistol = disciplines.pistol;
       const revolver = disciplines.revolver;
@@ -153,7 +199,7 @@
   function seasonResult(shooter, discipline) {
     const results = playedRounds().map(round => ({ round, result: resultFor(shooter, discipline, round) })).filter(item => item.result);
     if (!results.length) return null;
-    const best = results.sort((a, b) => b.result.total - a.result.total || b.result.rapid - a.result.rapid).slice(0, 3);
+    const best = results.sort((a, b) => b.result.total - a.result.total || b.result.rapid - a.result.rapid).slice(0, activeLeague().bestOf);
     return {
       precision: best.reduce((sum, item) => sum + item.result.precision, 0),
       rapid: best.reduce((sum, item) => sum + item.result.rapid, 0),
@@ -185,7 +231,7 @@
         <td class="hide-mobile">${shooter.result.precision}</td>
         <td class="hide-mobile">${shooter.result.rapid}</td>
         <td><strong class="score score-best">${formatScore(shooter.result.total)}</strong></td>
-        <td class="hide-mobile"><span class="status ${index < 3 ? "status-gold" : "status-gray"}">${index < 3 ? "Postolje" : "1. kolo"}</span></td>
+        <td class="hide-mobile"><span class="status ${index < 3 ? "status-gold" : "status-gray"}">${index < 3 ? "Postolje" : round === "season" ? "Sezona" : `${round}. kolo`}</span></td>
       </tr>`).join("");
   }
 
@@ -200,7 +246,7 @@
 
   function renderDashboard() {
     const completed = playedRounds();
-    const progressPercent = Math.round(completed.length / 6 * 1000) / 10;
+    const progressPercent = Math.round(completed.length / activeLeague().rounds * 1000) / 10;
     const nextEvent = getEvents().filter(e => e.status !== "Završeno").sort((a, b) => a.date.localeCompare(b.date))[0];
     const posts = getPosts();
     return `
@@ -208,8 +254,8 @@
         <div class="dashboard-main">
           <section class="league-hero">
             <div class="hero-content">
-              <div class="hero-kicker">RIJEČKA STRELJAČKA LIGA</div>
-              <h2>Sezona je otvorena.<br><em>Prvo kolo je iza nas.</em></h2>
+              <div class="hero-kicker">${activeLeague().fullName.toUpperCase()}</div>
+              <h2>Sezona je otvorena.<br><em>${completed.length ? `${completed.length}. kolo je iza nas.` : "Prvi rezultati su pred nama."}</em></h2>
               <p>Svi rezultati, događaji i razgovori lige — od sada na jednom mjestu.</p>
               <div class="hero-actions">
                 <button class="button button-gold" data-route="liga">Pogledaj rezultate ${icon("arrow")}</button>
@@ -221,16 +267,16 @@
           <div class="stats-strip">
             <div class="stat-item"><span class="stat-icon">${icon("users")}</span><div class="stat-copy"><strong>${getShooters().length}</strong><span>prijavljenih strijelaca</span></div></div>
             <div class="stat-item"><span class="stat-icon gold-bg">${icon("target")}</span><div class="stat-copy"><strong>2</strong><span>discipline + zbroj</span></div></div>
-            <div class="stat-item"><span class="stat-icon">${icon("calendar")}</span><div class="stat-copy"><strong>${completed.length} / 6</strong><span>odigranih kola</span></div></div>
+            <div class="stat-item"><span class="stat-icon">${icon("calendar")}</span><div class="stat-copy"><strong>${completed.length} / ${activeLeague().rounds}</strong><span>odigranih kola</span></div></div>
           </div>
           <section class="card founders-card">
             <div class="section-heading"><div><h3>Osnivači</h3><p>Klubovi koji čine RSL.</p></div><button class="text-link" data-route="lokacije">Klubovi i karta ${icon("arrow")}</button></div>
             <div class="founders-list">${DATA.clubs.map(club => `<button class="founder-item" data-action="filter-club" data-value="${esc(club.name)}">${clubLogo(club.name)}<span><strong>${esc(club.name)}</strong><small>Klub osnivač</small></span>${icon("chevron")}</button>`).join("")}</div>
           </section>
           <section class="card table-card">
-            <div class="section-heading"><div><h3>Najbolji strijelci lige</h3><p>Sveukupno · tri najbolja kola · trenutni poredak</p></div><button class="text-link" data-route="liga">Cijela ljestvica ${icon("arrow")}</button></div>
+            <div class="section-heading"><div><h3>Najbolji strijelci lige</h3><p>Sveukupno · ${activeLeague().bestOf} najbolja kola · trenutni poredak</p></div><button class="text-link" data-route="liga">Cijela ljestvica ${icon("arrow")}</button></div>
             ${standingsTable("overall", 5, "season")}
-            <div class="table-footer"><span>Poredak prema službenim rezultatima 1. kola.</span><span>Sezona 2026./27.</span></div>
+            <div class="table-footer"><span>Poredak prema dostupnim službenim rezultatima.</span><span>Sezona ${esc(activeLeague().season)}</span></div>
           </section>
           <section class="card card-padded">
             <div class="section-heading"><h3>Najnovije iz lige</h3><button class="text-link" data-route="vijesti">Sve vijesti ${icon("arrow")}</button></div>
@@ -243,9 +289,9 @@
         </div>
         <aside class="dashboard-aside">
           <section class="card card-padded season-progress-card">
-            <div class="section-heading"><div><h3>Napredak sezone</h3><p>Odigrano ${completed.length} od 6 kola</p></div><strong class="progress-value">${String(progressPercent).replace(".", ",")}%</strong></div>
+            <div class="section-heading"><div><h3>Napredak sezone</h3><p>Odigrano ${completed.length} od ${activeLeague().rounds} kola</p></div><strong class="progress-value">${String(progressPercent).replace(".", ",")}%</strong></div>
             <div class="progress-track" role="progressbar" aria-label="Napredak sezone" aria-valuenow="${progressPercent}" aria-valuemin="0" aria-valuemax="100"><span style="width:${progressPercent}%"></span></div>
-            <div class="progress-labels"><span>${completed.length}. kolo završeno</span><span>${6 - completed.length} kola preostalo</span></div>
+            <div class="progress-labels"><span>${completed.length}. kolo završeno</span><span>${activeLeague().rounds - completed.length} kola preostalo</span></div>
             <button class="text-link" data-route="statistika">Otvori statistiku i analitiku ${icon("arrow")}</button>
           </section>
           ${nextEvent ? renderNextEvent(nextEvent) : ""}
@@ -262,7 +308,7 @@
               <button class="quick-link" data-action="install-rsl">${icon("install")}<span>Instaliraj RSL</span></button>
             </div>
           </section>
-          <div class="info-note">${icon("info")}<span><strong>Važno za sezonu:</strong> u konačni poredak ulaze tri najbolja rezultata od šest odigranih kola.</span></div>
+          <div class="info-note">${icon("info")}<span><strong>Važno za sezonu:</strong> u konačni poredak ulazi ${activeLeague().bestOf} najboljih rezultata od ${activeLeague().rounds} odigranih kola.</span></div>
         </aside>
       </div>`;
   }
@@ -280,37 +326,79 @@
     </section>`;
   }
 
+  function saveLeagueMetadata(league) {
+    if (league.id === "rsl") {
+      const overrides = store.get("league_overrides", {});
+      overrides.rsl = { ...DEFAULT_LEAGUE, ...league };
+      store.set("league_overrides", overrides);
+    } else {
+      const leagues = store.get("leagues", []);
+      const index = leagues.findIndex(item => item.id === league.id);
+      if (index >= 0) leagues[index] = league;
+      else leagues.push(league);
+      store.set("leagues", leagues);
+    }
+  }
+
+  function leagueResultCount(leagueId) {
+    const results = leagueId === "rsl" ? store.get("results", {}) : store.get(`results_${leagueId}`, {});
+    if (leagueId === "rsl" && !Object.keys(results).length) return 47;
+    return Object.values(results).reduce((sum, round) => sum + Object.values(round).reduce((roundSum, entry) => roundSum + Object.values(entry).filter(result => result && Number.isFinite(result.total)).length, 0), 0);
+  }
+
+  function renderLeagues() {
+    const leagues = getLeagues();
+    return `
+      <div class="page-intro"><div><h2>Lige i kupovi</h2><p>Svako natjecanje ima vlastite rezultate, analitiku, objave i ispise.</p></div><div class="page-intro-actions"><button class="button button-primary" data-action="new-league">${icon("plus")} Nova liga ili kup</button></div></div>
+      <div class="league-admin-grid">${leagues.map(league => {
+        const active = league.id === activeLeagueId();
+        const completed = active ? playedRounds().length : null;
+        return `<article class="card league-admin-card ${active ? "active" : ""}"><div class="league-admin-top"><div><span class="status ${active ? "status-gold" : "status-gray"}">${active ? "Aktivna" : league.status}</span><span class="league-type">${esc(league.type)}</span></div><h3>${esc(league.fullName)}</h3><p>${esc(league.season)}</p></div><div class="league-admin-stats"><div><strong>${league.rounds}</strong><span>kola</span></div><div><strong>${league.bestOf}</strong><span>najbolja</span></div><div><strong>${leagueResultCount(league.id)}</strong><span>rezultata</span></div></div><div class="league-admin-footer"><div class="league-admin-actions"><button class="button ${active ? "button-secondary" : "button-primary"}" data-action="switch-league" data-value="${league.id}">${active ? "Otvorena" : "Otvori"}</button><button class="button button-secondary" data-action="edit-league" data-id="${league.id}">${icon("edit")} Uredi</button>${league.id !== "rsl" ? `<button class="button button-danger" data-action="archive-league" data-id="${league.id}">Arhiviraj</button>` : ""}</div></div></article>`;
+      }).join("")}</div>
+      <div class="info-note" style="margin-top:20px">${icon("info")}<span>Profili natjecatelja su zajednički. Rezultati, kola, objave, chat i statistika odvojeni su po ligi ili kupu.</span></div>`;
+  }
+
+  function openLeagueForm(leagueId) {
+    const existing = getLeagues().find(league => league.id === leagueId);
+    openModal({
+      title: existing ? "Uredi ligu ili kup" : "Nova liga ili kup",
+      subtitle: "Motor koristi iste izračune i administraciju za sva natjecanja.",
+      body: `<form id="league-form" class="form-grid" data-id="${existing?.id || ""}"><div class="form-field full"><label for="league-name">Naziv natjecanja</label><input id="league-name" name="fullName" required maxlength="100" value="${esc(existing?.fullName || "")}" placeholder="npr. Kvarnerski kup"></div><div class="form-field"><label for="league-short">Kratak naziv</label><input id="league-short" name="name" required maxlength="20" value="${esc(existing?.name || "")}" placeholder="npr. Kvarner"></div><div class="form-field"><label for="league-type">Vrsta</label><select id="league-type" name="type"><option ${existing?.type === "Liga" ? "selected" : ""}>Liga</option><option ${existing?.type === "Kup" ? "selected" : ""}>Kup</option><option ${existing?.type === "Turnir" ? "selected" : ""}>Turnir</option></select></div><div class="form-field"><label for="league-season">Sezona</label><input id="league-season" name="season" required value="${esc(existing?.season || "2026./2027.")}"></div><div class="form-field"><label for="league-rounds">Broj kola</label><input id="league-rounds" name="rounds" type="number" min="1" max="12" required value="${existing?.rounds || 6}"></div><div class="form-field"><label for="league-best">Najbolja kola za zbroj</label><input id="league-best" name="bestOf" type="number" min="1" max="6" required value="${existing?.bestOf || 3}"></div><div class="form-field full"><label for="league-status">Status</label><select id="league-status" name="status"><option ${existing?.status === "Aktivna" ? "selected" : ""}>Aktivna</option><option ${existing?.status === "Najava" ? "selected" : ""}>Najava</option><option ${existing?.status === "Završena" ? "selected" : ""}>Završena</option><option ${existing?.status === "Arhivirano" ? "selected" : ""}>Arhivirano</option></select></div></form>`,
+      footer: `<button class="button button-secondary" data-action="close-modal">Odustani</button><button class="button button-primary" type="submit" form="league-form">${icon("check")} Spremi natjecanje</button>`
+    });
+  }
+
   function renderLeague() {
     const labels = { pistol: "Pištolj", revolver: "Revolver", overall: "Sveukupno" };
-    const teams = store.get("teams", []);
+    const teams = getTeams();
     const completed = playedRounds();
     const hasRound = state.round === "season" || completed.includes(state.round);
     return `
-      <div class="page-intro"><div><h2>Rezultati i ljestvice</h2><p>Službeni rezultati svih kola i trenutni poredak sezone 2026./2027.</p></div><div class="page-intro-actions"><button class="button button-secondary" data-action="open-document" data-id="rezultati">${icon("download")} Izvorni rezultati</button></div></div>
+      <div class="page-intro"><div><h2>Rezultati i ljestvice</h2><p>Službeni rezultati svih kola i trenutni poredak sezone ${esc(activeLeague().season)}</p></div><div class="page-intro-actions"><button class="button button-secondary" data-action="print-standings">${icon("file")} Ispis / PDF</button>${activeLeagueId() === "rsl" ? `<button class="button button-secondary" data-action="open-document" data-id="rezultati">${icon("download")} Izvorni rezultati</button>` : ""}</div></div>
       <div class="league-summary">
-        <div class="card summary-card"><div><span>Odigrana kola</span><strong>${completed.length} / 6</strong></div>${icon("calendar")}</div>
+        <div class="card summary-card"><div><span>Odigrana kola</span><strong>${completed.length} / ${activeLeague().rounds}</strong></div>${icon("calendar")}</div>
         <div class="card summary-card"><div><span>Klubova u ligi</span><strong>5</strong></div>${icon("trophy")}</div>
         <div class="card summary-card"><div><span>Strijelaca</span><strong>${getShooters().length}</strong></div>${icon("users")}</div>
-        <div class="card summary-card"><div><span>Boduju se</span><strong>3 najbolja</strong></div>${icon("medal")}</div>
+        <div class="card summary-card"><div><span>Boduju se</span><strong>${activeLeague().bestOf} najbolja</strong></div>${icon("medal")}</div>
       </div>
       <div class="filter-bar">
         <div class="segmented" aria-label="Disciplina">${Object.entries(labels).map(([key, label]) => `<button class="${state.discipline === key ? "active" : ""}" data-action="discipline" data-value="${key}">${label}</button>`).join("")}</div>
-        <div class="filter-group"><select class="select-control" id="round-select" aria-label="Odabir kola"><option value="season" ${state.round === "season" ? "selected" : ""}>Sezona · 3 najbolja</option>${[1,2,3,4,5,6].map(round => `<option value="${round}" ${state.round === String(round) ? "selected" : ""}>${round}. kolo</option>`).join("")}</select><div class="segmented"><button class="${state.leagueMode === "pojedinačno" ? "active" : ""}" data-action="league-mode" data-value="pojedinačno">Pojedinačno</button><button class="${state.leagueMode === "ekipno" ? "active" : ""}" data-action="league-mode" data-value="ekipno">Ekipno</button></div></div>
+        <div class="filter-group"><select class="select-control" id="round-select" aria-label="Odabir kola"><option value="season" ${state.round === "season" ? "selected" : ""}>Sezona · ${activeLeague().bestOf} najbolja</option>${Array.from({ length: activeLeague().rounds }, (_, index) => index + 1).map(round => `<option value="${round}" ${state.round === String(round) ? "selected" : ""}>${round}. kolo</option>`).join("")}</select><div class="segmented"><button class="${state.leagueMode === "pojedinačno" ? "active" : ""}" data-action="league-mode" data-value="pojedinačno">Pojedinačno</button><button class="${state.leagueMode === "ekipno" ? "active" : ""}" data-action="league-mode" data-value="ekipno">Ekipno</button></div></div>
       </div>
       ${!hasRound ? `<section class="card empty-state">${icon("trophy")}<h3>Još nema rezultata</h3><p>Rezultati će biti prikazani nakon unosa službenih rezultata kola.</p></section>` : `
       <div class="standings-layout">
         <section class="card table-card">
-          <div class="section-heading"><div><h3>${state.leagueMode === "ekipno" ? "Ekipni poredak" : `${labels[state.discipline]} · pojedinačni poredak`}</h3><p>${state.round === "season" ? `Zbroj tri najbolja kola · odigrano ${completed.length} od 6` : `Rezultati ${state.round}. kola`}</p></div><span class="status status-green">${state.round === "season" ? "Trenutni poredak" : "Službeno"}</span></div>
+          <div class="section-heading"><div><h3>${state.leagueMode === "ekipno" ? "Ekipni poredak" : `${labels[state.discipline]} · pojedinačni poredak`}</h3><p>${state.round === "season" ? `Zbroj ${activeLeague().bestOf} najboljih kola · odigrano ${completed.length} od ${activeLeague().rounds}` : `Rezultati ${state.round}. kola`}</p></div><span class="status status-green">${state.round === "season" ? "Trenutni poredak" : "Službeno"}</span></div>
           ${state.leagueMode === "ekipno" ? renderTeams(teams) : standingsTable(state.discipline, undefined, state.round)}
           ${state.leagueMode === "pojedinačno" ? `<div class="table-footer"><span>Prikazano ${standings(state.discipline, state.round).length} strijelaca</span><span>Lokalni motor lige</span></div>` : ""}
         </section>
         <aside class="card rules-card">
           <h3>Kako se boduje?</h3>
-          <div class="rule-item"><span class="rule-number">1</span><div><strong>Šest kola</strong><p>Sezona se sastoji od šest ligaških kola u obje discipline.</p></div></div>
-          <div class="rule-item"><span class="rule-number">2</span><div><strong>Tri najbolja</strong><p>Za konačni poredak zbrajaju se tri najbolja pojedinačna rezultata.</p></div></div>
+          <div class="rule-item"><span class="rule-number">1</span><div><strong>${activeLeague().rounds} kola</strong><p>Natjecanje se sastoji od ${activeLeague().rounds} kola u obje discipline.</p></div></div>
+          <div class="rule-item"><span class="rule-number">2</span><div><strong>${activeLeague().bestOf} najbolja</strong><p>Za konačni poredak zbraja se ${activeLeague().bestOf} najboljih pojedinačnih rezultata.</p></div></div>
           <div class="rule-item"><span class="rule-number">3</span><div><strong>Brza paljba odlučuje</strong><p>Kod jednakog ukupnog rezultata prednost ima strijelac s boljom brzom paljbom.</p></div></div>
           <div class="divider"></div>
-          <div><strong class="small">Napredak sezone</strong><div class="round-progress">${[1,2,3,4,5,6].map(n => `<span class="round-dot ${completed.includes(String(n)) ? "done" : ""}">${n}. kolo</span>`).join("")}</div></div>
+          <div><strong class="small">Napredak sezone</strong><div class="round-progress">${Array.from({ length: activeLeague().rounds }, (_, index) => index + 1).map(n => `<span class="round-dot ${completed.includes(String(n)) ? "done" : ""}">${n}. kolo</span>`).join("")}</div></div>
         </aside>
       </div>`}`;
   }
@@ -335,15 +423,16 @@
     const labels = { pistol: "Pištolj", revolver: "Revolver", overall: "Sveukupno" };
     const completed = playedRounds();
     const hasRound = state.statsRound === "season" || completed.includes(state.statsRound);
-    const seasonFactor = state.statsRound === "season" ? Math.min(completed.length, 3) : 1;
-    const progressPercent = Math.round(completed.length / 6 * 1000) / 10;
+    const seasonFactor = state.statsRound === "season" ? Math.min(completed.length, activeLeague().bestOf) : 1;
+    const progressPercent = Math.round(completed.length / activeLeague().rounds * 1000) / 10;
     const rows = standings(state.statsDiscipline, state.statsRound);
+    const hasResults = rows.length > 0;
     const roundLabel = state.statsRound === "season" ? "Sva dostupna kola" : `${state.statsRound}. kolo`;
-    const filters = `<div class="filter-bar"><div class="segmented" aria-label="Disciplina za statistiku">${Object.entries(labels).map(([key, label]) => `<button class="${state.statsDiscipline === key ? "active" : ""}" data-action="stats-discipline" data-value="${key}">${label}</button>`).join("")}</div><select class="select-control" id="stats-round" aria-label="Kolo za statistiku"><option value="season" ${state.statsRound === "season" ? "selected" : ""}>Sva dostupna kola</option>${[1,2,3,4,5,6].map(round => `<option value="${round}" ${state.statsRound === String(round) ? "selected" : ""}>${round}. kolo</option>`).join("")}</select></div>`;
-    const progress = `<section class="card card-padded analytics-progress"><div class="section-heading"><div><h3>Napredak sezone 2026./2027.</h3><p>Odigrano ${completed.length} od 6 kola · preostalo ${6 - completed.length}</p></div><strong class="progress-value">${String(progressPercent).replace(".", ",")}%</strong></div><div class="progress-track" role="progressbar" aria-label="Napredak sezone" aria-valuenow="${progressPercent}" aria-valuemin="0" aria-valuemax="100"><span style="width:${progressPercent}%"></span></div><div class="analytics-rounds">${[1,2,3,4,5,6].map(round => `<button class="analytics-round ${completed.includes(String(round)) ? "done" : ""} ${state.statsRound === String(round) ? "selected" : ""}" data-action="stats-round" data-value="${round}"><span>${round}. kolo</span><small>${completed.includes(String(round)) ? "Završeno" : "Nadolazi"}</small></button>`).join("")}</div></section>`;
-    if (!hasRound) return `
+    const filters = `<div class="filter-bar"><div class="segmented" aria-label="Disciplina za statistiku">${Object.entries(labels).map(([key, label]) => `<button class="${state.statsDiscipline === key ? "active" : ""}" data-action="stats-discipline" data-value="${key}">${label}</button>`).join("")}</div><select class="select-control" id="stats-round" aria-label="Kolo za statistiku"><option value="season" ${state.statsRound === "season" ? "selected" : ""}>Sva dostupna kola</option>${Array.from({ length: activeLeague().rounds }, (_, index) => index + 1).map(round => `<option value="${round}" ${state.statsRound === String(round) ? "selected" : ""}>${round}. kolo</option>`).join("")}</select></div>`;
+    const progress = `<section class="card card-padded analytics-progress"><div class="section-heading"><div><h3>Napredak sezone ${activeLeague().season}</h3><p>Odigrano ${completed.length} od ${activeLeague().rounds} kola · preostalo ${activeLeague().rounds - completed.length}</p></div><strong class="progress-value">${String(progressPercent).replace(".", ",")}%</strong></div><div class="progress-track" role="progressbar" aria-label="Napredak sezone" aria-valuenow="${progressPercent}" aria-valuemin="0" aria-valuemax="100"><span style="width:${progressPercent}%"></span></div><div class="analytics-rounds">${Array.from({ length: activeLeague().rounds }, (_, index) => index + 1).map(round => `<button class="analytics-round ${completed.includes(String(round)) ? "done" : ""} ${state.statsRound === String(round) ? "selected" : ""}" data-action="stats-round" data-value="${round}"><span>${round}. kolo</span><small>${completed.includes(String(round)) ? "Završeno" : "Nadolazi"}</small></button>`).join("")}</div></section>`;
+    if (!hasRound || !hasResults) return `
       <div class="page-intro"><div><h2>Statistika po kolima</h2><p>Odaberite kolo i disciplinu za detaljnu analizu rezultata.</p></div></div>
-      ${filters}${progress}<section class="card empty-state">${icon("chart")}<h3>Statistika za ${state.statsRound}. kolo još nije dostupna</h3><p>Grafikoni, prosjeci i usporedbe klubova pojavit će se nakon unosa službenih rezultata.</p><button class="button button-primary" data-action="stats-round" data-value="1">Prikaži 1. kolo</button></section>`;
+      ${filters}${progress}<section class="card empty-state">${icon("chart")}<h3>Statistika još nije dostupna</h3><p>Grafikoni, prosjeci i usporedbe klubova pojavit će se nakon unosa službenih rezultata.</p>${completed.length ? `<button class="button button-primary" data-action="stats-round" data-value="${completed[completed.length - 1]}">Prikaži zadnje odigrano kolo</button>` : `<button class="button button-primary" data-route="administracija">Unesi prvi rezultat</button>`}</section>`;
 
     const average = averageResult(state.statsDiscipline);
     const best = rows[0];
@@ -385,23 +474,113 @@
       <section class="card table-card"><div class="section-heading"><div><h3>Najbolji rezultati prikaza</h3><p>${labels[state.statsDiscipline]} · ${roundLabel}</p></div><button class="text-link" data-route="liga">Cijela ljestvica ${icon("arrow")}</button></div>${standingsTable(state.statsDiscipline, 5, state.statsRound)}<div class="table-footer"><span>Najbolji: ${esc(best.name)} · ${esc(best.club)}</span><span>${best.result.total} krugova</span></div></section>`;
   }
 
+  function parseAgentText(text) {
+    const entries = [];
+    const shooters = getShooters().sort((a, b) => slug(b.name).length - slug(a.name).length);
+    const commands = text.split(/\n+|;/).map(command => command.trim()).filter(Boolean);
+    commands.forEach(command => {
+      const normalized = slug(command);
+      const shooter = shooters.find(item => normalized.includes(slug(item.name)));
+      const roundMatch = command.match(/(\d{1,2})\s*\.?\s*kolo/i) || command.match(/kolo\s*(\d{1,2})/i);
+      const round = roundMatch ? String(Number(roundMatch[1])) : state.adminRound;
+      if (!shooter) entries.push({ error: `Natjecatelj nije pronađen: ${command}` });
+      if (Number(round) < 1 || Number(round) > activeLeague().rounds) entries.push({ error: `${activeLeague().fullName} ima ${activeLeague().rounds} kola. Provjerite kolo u naredbi: ${command}` });
+      const pattern = /(pištolj|pistolj|pištolja|pistolja|revolver|revolvera)\s*(\d{1,3})(?:\s*\+\s*|\s+|\/|\s*-\s*)(\d{1,3})/gi;
+      let match;
+      let count = 0;
+      while ((match = pattern.exec(command)) !== null) {
+        const precision = Number(match[2]);
+        const rapid = Number(match[3]);
+        if (precision > 100 || rapid > 100) entries.push({ error: `Rezultat mora biti između 0 i 100: ${match[2]} + ${match[3]}` });
+        else entries.push({ shooterId: shooter?.id, round, discipline: match[1].toLowerCase().startsWith("revolver") ? "revolver" : "pistol", precision, rapid, total: precision + rapid });
+        count++;
+      }
+      if (!count) entries.push({ error: `Nije pronađen rezultat. Koristite „pištolj 90 95” ili „revolver 92 96”: ${command}` });
+    });
+    return { entries };
+  }
+
+  function renderAgentPreview() {
+    const preview = state.agentPreview;
+    if (!preview.length) return `<div class="empty-state agent-empty">${icon("target")}<h3>Još nema rezultata za prikaz</h3><p>Upišite ili diktirajte naredbu. Agent će prikazati sve prije spremanja.</p></div>`;
+    return `<div class="agent-preview-list">${preview.map((entry, index) => entry.error ? `<div class="info-note agent-error">${icon("info")}<span>${esc(entry.error)}</span></div>` : `<div class="agent-preview-row"><span class="agent-index">${index + 1}</span><div><strong>${esc(getShooters().find(shooter => shooter.id === entry.shooterId)?.name || "Natjecatelj nije pronađen")}</strong><small>${entry.round}. kolo · ${entry.discipline === "pistol" ? "Pištolj" : "Revolver"}</small></div><div class="agent-score"><span>${entry.precision} + ${entry.rapid}</span><strong>${entry.total}</strong></div></div>`).join("")}</div>`;
+  }
+
+  function renderAgent() {
+    return `
+      <div class="agent-layout">
+        <section class="card card-padded agent-input-card"><div class="section-heading"><div><h3>Recite ili upišite rezultate</h3><p>Agent radi lokalno, bez vanjske umjetne inteligencije.</p></div><button class="button button-secondary" data-action="agent-listen">${icon("chat")} Diktiraj</button></div><textarea id="agent-command" class="agent-command" rows="5" placeholder="Primjer: Alen Grbac, pištolj 90 95, revolver 92 96, 2. kolo"></textarea><div class="agent-examples"><span>Primjeri formata:</span><code>Ime, pištolj 90 95, revolver 92 96, 2. kolo</code><code>Alen Grbac, pištolj 90 + 95, 2. kolo</code></div><div class="agent-input-actions"><button class="button button-secondary" data-action="agent-parse">${icon("search")} Analiziraj</button><button class="button button-primary" data-action="agent-save">${icon("check")} Spremi rezultate</button></div></section>
+        <section class="card agent-preview-card"><div class="section-heading"><div><h3>Pregled prije spremanja</h3><p>Provjerite natjecatelja, kolo i zbrojeve.</p></div></div><div id="agent-preview">${renderAgentPreview()}</div></section>
+      </div>`;
+  }
+
+  async function saveResultEntry({ shooterId, round, discipline, precision, rapid }) {
+    const results = getResults();
+    const roundResults = results[round] || {};
+    roundResults[shooterId] = { ...roundResults[shooterId], [discipline]: { precision, rapid, total: precision + rapid } };
+    results[round] = roundResults;
+    setLeagueResults(results);
+    await pushOnline(() => window.RSL_ONLINE.upsertResult(round, shooterId, discipline, { precision, rapid, total: precision + rapid }, activeLeagueId()));
+  }
+
+  function startAgentListening() {
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) return toast("Diktafon nije podržan u ovom pregledniku. Upišite naredbu ručno.");
+    if (state.agentListening) { state.agentListening.stop(); return; }
+    const recognition = new Recognition();
+    recognition.lang = "hr-HR";
+    recognition.interimResults = false;
+    recognition.continuous = false;
+    recognition.onresult = event => { document.getElementById("agent-command").value = event.results[0][0].transcript; parseAgentCommand(); };
+    recognition.onerror = () => toast("Diktafon nije mogao snimiti govor. Upišite naredbu ručno.");
+    recognition.onend = () => { state.agentListening = null; };
+    state.agentListening = recognition;
+    recognition.start();
+    toast("Slušam... Izgovorite ime, disciplinu, rezultate i kolo.");
+  }
+
+  function parseAgentCommand() {
+    const text = document.getElementById("agent-command").value.trim();
+    if (!text) return toast("Upišite rezultat u tekstualnom obliku.");
+    state.agentPreview = parseAgentText(text).entries;
+    renderAgentPreviewIntoDOM();
+  }
+
+  function renderAgentPreviewIntoDOM() {
+    const container = document.getElementById("agent-preview");
+    if (container) container.innerHTML = renderAgentPreview();
+  }
+
+  async function saveAgentResults() {
+    const entries = state.agentPreview.filter(entry => !entry.error && entry.shooterId && Number.isFinite(entry.total));
+    if (!entries.length) return toast("Nema ispravnih rezultata za spremanje.");
+    if (state.agentPreview.some(entry => entry.error)) return toast("Prvo ispravite označene pogreške u pregledu.");
+    for (const entry of entries) await saveResultEntry(entry);
+    state.adminRound = entries[0].round;
+    state.round = entries[0].round;
+    state.statsRound = entries[0].round;
+    render();
+    toast(`${entries.length} rezultata je spremljeno. Ljestvice su ažurirane.`);
+  }
+
   function renderAdmin() {
     const completed = playedRounds();
     const shell = content => `
       <div class="page-intro"><div><h2>Upravljanje ligom</h2><p>Unos rezultata, natjecatelja, fotografija i zapisa — sve na jednom mjestu.</p></div><div class="page-intro-actions"><button class="button button-secondary" data-action="online-panel">${icon("external")} ${window.RSL_ONLINE.enabled() ? "Supabase" : "Poveži bazu"}</button><span class="status status-green">Lokalni motor aktivan</span></div></div>
-      <section class="admin-engine"><div><span class="admin-engine-kicker">LOKALNI MOTOR RSL-A</span><h3>Unesite brojke, motor složi ligu.</h3><p>Automatski zbroj, sveukupni poredak, izjednačenja, tri najbolja kola, rang i statistika.</p></div><div class="engine-checks"><span>${icon("check")} ${completed.length} od 6 kola</span><span>${icon("check")} ${getShooters().length} natjecatelja</span><span>${icon("check")} Podaci na uređaju</span></div></section>
-      <div class="segmented admin-tabs">${[["rezultati", "Rezultati"], ["natjecatelji", "Natjecatelji"], ["zapisi", "Zapisi i dokumenti"]].map(([key, label]) => `<button class="${state.adminTab === key ? "active" : ""}" data-action="admin-tab" data-value="${key}">${label}</button>`).join("")}</div>
+      <section class="admin-engine"><div><span class="admin-engine-kicker">LOKALNI MOTOR · ${esc(activeLeague().name)}</span><h3>Unesite brojke, motor složi ligu.</h3><p>Automatski zbroj, sveukupni poredak, izjednačenja, najbolja kola, rang i statistika.</p></div><div class="engine-checks"><span>${icon("check")} ${completed.length} od ${activeLeague().rounds} kola</span><span>${icon("check")} ${getShooters().length} natjecatelja</span><span>${icon("check")} Podaci na uređaju</span></div></section>
+      <div class="segmented admin-tabs">${[["rezultati", "Rezultati"], ["agent", "Agent"], ["natjecatelji", "Natjecatelji"], ["zapisi", "Zapisi i dokumenti"]].map(([key, label]) => `<button class="${state.adminTab === key ? "active" : ""}" data-action="admin-tab" data-value="${key}">${label}</button>`).join("")}</div>
       ${content}`;
+    if (state.adminTab === "agent") return shell(renderAgent());
     if (state.adminTab === "natjecatelji") return shell(`
       <div class="section-heading admin-section-heading"><div><h3>Registrirani natjecatelji</h3><p>Dodajte profil, a rezultate i fotografiju možete dopuniti odmah ili kasnije.</p></div><button class="button button-primary" data-action="new-shooter">${icon("plus")} Dodaj natjecatelja</button></div>
-      <section class="card table-card"><div class="table-scroll"><table><thead><tr><th>Natjecatelj</th><th>Klub</th><th class="hide-mobile">Discipline</th><th>Profil</th><th>Radnje</th></tr></thead><tbody>${getShooters().map(shooter => `<tr><td><div class="shooter-cell">${shooterImage(shooter, "avatar-sm")}<strong>${esc(shooter.name)}</strong></div></td><td>${esc(shooter.club)}</td><td class="hide-mobile">${["pistol", "revolver"].filter(key => seasonResult(shooter, key)).map(key => key === "pistol" ? "Pištolj" : "Revolver").join(", ") || "Bez rezultata"}</td><td><button class="text-link" data-shooter="${shooter.id}" data-discipline="overall">Otvori ${icon("chevron")}</button></td><td>${shooter.custom ? `<button class="button button-danger button-small" data-action="delete-shooter" data-id="${shooter.id}">${icon("trash")} Ukloni</button>` : `<span class="muted small">PDF</span>`}</td></tr>`).join("")}</tbody></table></div></section>`);
+      <section class="card table-card"><div class="table-scroll"><table><thead><tr><th>Natjecatelj</th><th>Klub</th><th class="hide-mobile">Discipline</th><th>Profil</th><th>Radnje</th></tr></thead><tbody>${getShooters(true).map(shooter => `<tr class="${shooter.deleted ? "shooter-deleted" : ""}"><td><div class="shooter-cell">${shooterImage(shooter, "avatar-sm")}<strong>${esc(shooter.name)}</strong></div></td><td>${esc(shooter.club)}</td><td class="hide-mobile">${["pistol", "revolver"].filter(key => seasonResult(shooter, key)).map(key => key === "pistol" ? "Pištolj" : "Revolver").join(", ") || "Bez rezultata"}</td><td><span class="status ${shooter.deleted ? "status-gray" : "status-green"}">${shooter.deleted ? "Uklonjen" : "Aktivan"}</span></td><td><div class="admin-row-actions"><button class="text-link" data-shooter="${shooter.id}" data-discipline="overall">Profil</button><button class="button button-secondary button-small" data-action="edit-shooter" data-id="${shooter.id}">${icon("edit")} Uredi</button>${shooter.deleted ? `<button class="button button-secondary button-small" data-action="restore-shooter" data-id="${shooter.id}">Vrati</button>` : `<button class="button button-danger button-small" data-action="delete-shooter" data-id="${shooter.id}">${icon("trash")} Ukloni</button>`}</div></td></tr>`).join("")}</tbody></table></div></section>`);
     if (state.adminTab === "zapisi") return shell(`
       <div class="admin-action-grid"><button class="card admin-action-card" data-action="new-post">${icon("edit")}<h3>Novi zapis s natjecanja</h3><p>Tekst, fotografija i poveznica s kolom.</p><span class="text-link">Napiši zapis ${icon("arrow")}</span></button><button class="card admin-action-card" data-action="new-event">${icon("calendar")}<h3>Novo natjecanje</h3><p>Datum, lokacija, disciplina i upute.</p><span class="text-link">Dodaj događaj ${icon("arrow")}</span></button><button class="card admin-action-card" data-action="new-document">${icon("upload")}<h3>Dokument ili službeni zapis</h3><p>PDF, Word, Excel ili fotografija.</p><span class="text-link">Prenesi datoteku ${icon("arrow")}</span></button></div>
       <section class="card card-padded"><div class="section-heading"><div><h3>Najnoviji zapisi</h3><p>Objave i izvještaji vidljivi u vijestima lige.</p></div><button class="text-link" data-route="vijesti">Sve vijesti ${icon("arrow")}</button></div><div class="mini-news-list">${getPosts().slice(0, 5).map(post => `<button class="mini-news" data-action="open-post" data-id="${post.id}"><span class="mini-news-date"><strong>${new Date(`${post.date}T12:00:00`).getDate()}</strong>${new Intl.DateTimeFormat("hr-HR", { month: "short" }).format(new Date(`${post.date}T12:00:00`))}</span><span><h4>${esc(post.title)}</h4><p>${esc(post.category)}${post.round ? ` · ${post.round}. kolo` : ""}${post.customImage ? " · fotografija" : ""}</p></span></button>`).join("")}</div></section>`);
     const shooters = getShooters().map(shooter => ({ ...shooter, result: resultFor(shooter, state.adminDiscipline, state.adminRound) })).sort((a, b) => (b.result?.total ?? -1) - (a.result?.total ?? -1) || a.name.localeCompare(b.name, "hr"));
     const ranked = standings(state.adminDiscipline, state.adminRound);
     return shell(`
-      <div class="admin-results-toolbar"><div class="filter-group"><select class="select-control" id="admin-round" aria-label="Kolo za unos">${[1,2,3,4,5,6].map(round => `<option value="${round}" ${state.adminRound === String(round) ? "selected" : ""}>${round}. kolo</option>`).join("")}</select><div class="segmented"><button class="${state.adminDiscipline === "pistol" ? "active" : ""}" data-action="admin-discipline" data-value="pistol">Pištolj</button><button class="${state.adminDiscipline === "revolver" ? "active" : ""}" data-action="admin-discipline" data-value="revolver">Revolver</button></div></div><div class="filter-group"><button class="button button-secondary" data-action="export-data">${icon("download")} Izvoz podataka</button><button class="button button-primary" data-action="new-result">${icon("plus")} Unesi rezultat</button></div></div>
+      <div class="admin-results-toolbar"><div class="filter-group"><select class="select-control" id="admin-round" aria-label="Kolo za unos">${Array.from({ length: activeLeague().rounds }, (_, index) => index + 1).map(round => `<option value="${round}" ${state.adminRound === String(round) ? "selected" : ""}>${round}. kolo</option>`).join("")}</select><div class="segmented"><button class="${state.adminDiscipline === "pistol" ? "active" : ""}" data-action="admin-discipline" data-value="pistol">Pištolj</button><button class="${state.adminDiscipline === "revolver" ? "active" : ""}" data-action="admin-discipline" data-value="revolver">Revolver</button></div></div><div class="filter-group"><button class="button button-secondary" data-action="print-admin">${icon("file")} Ispis</button><button class="button button-secondary" data-action="export-data">${icon("download")} Izvoz podataka</button><button class="button button-primary" data-action="new-result">${icon("plus")} Unesi rezultat</button></div></div>
       <div class="info-note admin-auto-note">${icon("info")}<span>Sveukupni rezultat nastaje automatski kada natjecatelj ima obje discipline u istom kolu. Kod izjednačenja motor uspoređuje brzu paljbu.</span></div>
       <section class="card table-card"><div class="section-heading"><div><h3>${state.adminRound}. kolo · ${state.adminDiscipline === "pistol" ? "Pištolj" : "Revolver"}</h3><p>Uneseno ${shooters.filter(shooter => shooter.result).length} od ${getShooters().length} natjecatelja</p></div></div><div class="table-scroll"><table><thead><tr><th>#</th><th>Natjecatelj</th><th>Precizna</th><th>Brza</th><th>Ukupno</th><th>Radnje</th></tr></thead><tbody>${shooters.map(shooter => { const rank = shooter.result ? ranked.findIndex(item => item.id === shooter.id) + 1 : null; return `<tr><td>${rank ? `<span class="rank rank-${rank}">${rank}</span>` : "—"}</td><td><div class="shooter-cell">${shooterImage(shooter, "avatar-sm")}<div><strong>${esc(shooter.name)}</strong><small>${esc(shooter.club)}</small></div></div></td><td>${shooter.result?.precision ?? "—"}</td><td>${shooter.result?.rapid ?? "—"}</td><td><strong class="score">${shooter.result?.total ?? "—"}</strong></td><td><div class="admin-row-actions"><button class="button button-secondary button-small" data-action="edit-result" data-id="${shooter.id}" aria-label="Uredi rezultat ${esc(shooter.name)}">${icon("edit")}<span class="hide-mobile">Uredi</span></button>${shooter.result ? `<button class="button button-danger button-small" data-action="delete-result" data-id="${shooter.id}" aria-label="Obriši rezultat ${esc(shooter.name)}">${icon("trash")}</button>` : ""}</div></td></tr>`; }).join("")}</tbody></table></div></section>`);
   }
@@ -464,8 +643,8 @@
   function renderMembers() {
     const members = getShooters().filter(s => `${s.name} ${s.club}`.toLowerCase().includes(state.memberQuery.toLowerCase()) && (state.memberClub === "Svi klubovi" || s.club === state.memberClub));
     return `
-      <div class="page-intro"><div><h2>Natjecatelji RSL-a</h2><p>Javni profili, klubovi, rangiranje i rezultati svih registriranih natjecatelja.</p></div><div class="page-intro-actions"><span class="status status-green">${getShooters().length} natjecatelja</span></div></div>
-      <div class="filter-bar"><div class="filter-group"><div class="input-with-icon">${icon("search")}<input class="input-control" id="member-search" value="${esc(state.memberQuery)}" placeholder="Ime, prezime ili klub..." aria-label="Pretraži natjecatelje"></div><select class="select-control" id="member-club" aria-label="Filtriraj po klubu"><option>Svi klubovi</option>${DATA.clubs.map(club => `<option ${state.memberClub === club.name ? "selected" : ""}>${esc(club.name)}</option>`).join("")}</select></div><span class="muted small">Prikazano ${members.length} · sezona 2026./2027.</span></div>
+      <div class="page-intro"><div><h2>Natjecatelji RSL-a</h2><p>Javni profili, klubovi, rangiranje i rezultati svih registriranih natjecatelja.</p></div><div class="page-intro-actions"><button class="button button-secondary" data-action="print-members">${icon("file")} Ispis popisa</button><span class="status status-green">${getShooters().length} natjecatelja</span></div></div>
+      <div class="filter-bar"><div class="filter-group"><div class="input-with-icon">${icon("search")}<input class="input-control" id="member-search" value="${esc(state.memberQuery)}" placeholder="Ime, prezime ili klub..." aria-label="Pretraži natjecatelje"></div><select class="select-control" id="member-club" aria-label="Filtriraj po klubu"><option>Svi klubovi</option>${DATA.clubs.map(club => `<option ${state.memberClub === club.name ? "selected" : ""}>${esc(club.name)}</option>`).join("")}</select></div><span class="muted small">Prikazano ${members.length} · sezona ${esc(activeLeague().season)}</span></div>
       ${members.length ? `<div class="members-grid">${members.map(member => {
         const overall = seasonResult(member, "overall");
         const best = overall?.total || Math.max(0, ...Object.values(member.disciplines).filter(Boolean).map(d => d.total));
@@ -511,7 +690,7 @@
       const hasPhoto = Boolean(store.get(`photo_${shooter.id}`, null));
       openModal({
         title: "Profil natjecatelja",
-        subtitle: "Javni profil · sezona 2026./2027.",
+        subtitle: `Javni profil · sezona ${activeLeague().season}`,
         wide: true,
         body: `<div class="competitor-profile-header"><div class="profile-photo-large">${shooterImage(shooter, "profile-image")}</div><div class="profile-main-info"><div class="profile-club">${clubLogo(shooter.club)}<span>${esc(shooter.club)}</span></div><h3>${esc(shooter.name)}</h3><p>Natjecatelj Riječke streljačke lige</p><div class="profile-photo-actions"><button class="button button-secondary button-small" data-action="upload-photo" data-id="${shooter.id}">${icon("camera")} ${hasPhoto ? "Promijeni fotografiju" : "Dodaj fotografiju"}</button>${hasPhoto ? `<button class="button button-danger button-small" data-action="remove-photo" data-id="${shooter.id}" data-discipline="pistol" aria-label="Ukloni fotografiju">${icon("trash")}</button>` : ""}</div><input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" data-id="${shooter.id}" data-discipline="pistol" hidden></div></div><div class="empty-state">${icon("chart")}<h3>Rezultati još nisu uneseni</h3><p>Profil je vidljiv svima. Rang i statistika pojavit će se nakon prvog unesenog rezultata.</p></div>`,
         footer: `<button class="button button-primary" data-action="close-modal">Zatvori</button>`
@@ -534,7 +713,7 @@
     }).join("");
     openModal({
       title: "Profil natjecatelja",
-      subtitle: "Javni profil · sezona 2026./2027.",
+      subtitle: `Javni profil · sezona ${activeLeague().season}`,
       wide: true,
       body: `
         <div class="competitor-profile-header">
@@ -546,8 +725,8 @@
         <div class="segmented profile-discipline-tabs">${available.map(key => `<button class="${selected === key ? "active" : ""}" data-action="profile-discipline" data-id="${shooter.id}" data-value="${key}">${labels[key]}</button>`).join("")}</div>
         <div class="result-breakdown"><div class="result-box"><strong>${result.precision}</strong><span>PRECIZNA PALJBA</span></div><div class="result-box"><strong>${result.rapid}</strong><span>BRZA PALJBA</span></div><div class="result-box"><strong class="gold">${result.total}</strong><span>UKUPNO</span></div></div>
         <div class="profile-performance"><div class="performance-heading"><div><h3>${performanceTitle}</h3><p>Zbroj ${playedCount} odigranih kola · najviše ${maxScore} krugova</p></div><strong>${(result.total / maxScore * 100).toFixed(1).replace(".", ",")}%</strong></div><div class="progress-track" role="progressbar" aria-label="Učinak natjecatelja" aria-valuenow="${(result.total / maxScore * 100).toFixed(1)}" aria-valuemin="0" aria-valuemax="100"><span style="width:${result.total / maxScore * 100}%"></span></div><div class="performance-split"><span>Precizna paljba <strong>${(result.precision / (maxScore / 2) * 100).toFixed(1).replace(".", ",")}%</strong></span><span>Brza paljba <strong>${(result.rapid / (maxScore / 2) * 100).toFixed(1).replace(".", ",")}%</strong></span></div></div>
-        <div class="profile-rounds"><h3>Rezultati po kolima</h3><div>${[1,2,3,4,5,6].map(round => `<span class="profile-round ${resultFor(shooter, selected, String(round)) ? "done" : ""}"><small>${round}. kolo</small><strong>${resultFor(shooter, selected, String(round))?.total ?? "—"}</strong></span>`).join("")}</div></div>
-        <div class="info-note">${icon("info")}<span>${selected === "overall" ? "Sveukupni rezultat je zbroj rezultata iz pištolja i revolvera. U konačni poredak ulaze tri najbolja kola." : "Kod izjednačenja ukupnog rezultata odlučuje bolji rezultat u brzoj paljbi."}</span></div>`,
+        <div class="profile-rounds"><h3>Rezultati po kolima</h3><div>${Array.from({ length: activeLeague().rounds }, (_, index) => index + 1).map(round => `<span class="profile-round ${resultFor(shooter, selected, String(round)) ? "done" : ""}"><small>${round}. kolo</small><strong>${resultFor(shooter, selected, String(round))?.total ?? "—"}</strong></span>`).join("")}</div></div>
+        <div class="info-note">${icon("info")}<span>${selected === "overall" ? `Sveukupni rezultat je zbroj rezultata iz pištolja i revolvera. U konačni poredak ulazi ${activeLeague().bestOf} najboljih kola.` : "Kod izjednačenja ukupnog rezultata odlučuje bolji rezultat u brzoj paljbi."}</span></div>`,
       footer: `<button class="button button-secondary" data-action="close-modal">Zatvori</button><button class="button button-primary" data-route="liga">Otvori ljestvicu</button>`
     });
   }
@@ -621,7 +800,7 @@
       title: "Novi zapis s natjecanja",
       subtitle: "Objavite izvještaj, fotografiju ili obavijest za ligu.",
       wide: true,
-      body: `<form id="post-form" class="form-grid"><div class="form-field full"><label for="post-title">Naslov</label><input id="post-title" name="title" required maxlength="100" placeholder="Naslov zapisa"></div><div class="form-field"><label for="post-category">Kategorija</label><select id="post-category" name="category"><option>Zapis s natjecanja</option><option>Vijesti</option><option>Liga</option><option>Blog</option><option>Obavijesti</option></select></div><div class="form-field"><label for="post-round">Poveži s kolom</label><select id="post-round" name="round"><option value="">Bez povezanog kola</option>${[1,2,3,4,5,6].map(round => `<option value="${round}">${round}. kolo</option>`).join("")}</select></div><div class="form-field full"><label for="post-image-file">Fotografija s natjecanja</label><input id="post-image-file" name="photo" type="file" accept="image/jpeg,image/png,image/webp"><small>JPG, PNG ili WebP · fotografija se automatski smanjuje prije spremanja.</small><div class="post-image-preview" id="post-image-preview" hidden><img alt="Pregled fotografije"></div></div><div class="form-field full"><label for="post-excerpt">Kratki sažetak</label><textarea id="post-excerpt" name="excerpt" required maxlength="240" style="min-height:75px" placeholder="Najvažnije informacije u jednoj ili dvije rečenice"></textarea></div><div class="form-field full"><label for="post-content">Tekst zapisa</label><textarea id="post-content" name="content" required placeholder="Opišite tijek natjecanja, rezultate i posebne trenutke..."></textarea></div></form>`,
+      body: `<form id="post-form" class="form-grid"><div class="form-field full"><label for="post-title">Naslov</label><input id="post-title" name="title" required maxlength="100" placeholder="Naslov zapisa"></div><div class="form-field"><label for="post-category">Kategorija</label><select id="post-category" name="category"><option>Zapis s natjecanja</option><option>Vijesti</option><option>Liga</option><option>Blog</option><option>Obavijesti</option></select></div><div class="form-field"><label for="post-round">Poveži s kolom</label><select id="post-round" name="round"><option value="">Bez povezanog kola</option>${Array.from({ length: activeLeague().rounds }, (_, index) => index + 1).map(round => `<option value="${round}">${round}. kolo</option>`).join("")}</select></div><div class="form-field full"><label for="post-image-file">Fotografija s natjecanja</label><input id="post-image-file" name="photo" type="file" accept="image/jpeg,image/png,image/webp"><small>JPG, PNG ili WebP · fotografija se automatski smanjuje prije spremanja.</small><div class="post-image-preview" id="post-image-preview" hidden><img alt="Pregled fotografije"></div></div><div class="form-field full"><label for="post-excerpt">Kratki sažetak</label><textarea id="post-excerpt" name="excerpt" required maxlength="240" style="min-height:75px" placeholder="Najvažnije informacije u jednoj ili dvije rečenice"></textarea></div><div class="form-field full"><label for="post-content">Tekst zapisa</label><textarea id="post-content" name="content" required placeholder="Opišite tijek natjecanja, rezultate i posebne trenutke..."></textarea></div></form>`,
       footer: `<button class="button button-secondary" data-action="close-modal">Odustani</button><button class="button button-primary" type="submit" form="post-form">${icon("send")} Objavi zapis</button>`
     });
   }
@@ -632,7 +811,7 @@
     openModal({
       title: existing ? "Uredi rezultat" : "Unesi rezultat",
       subtitle: "Motor automatski računa zbroj, sveukupni poredak i statistiku.",
-      body: `<form id="result-form" class="form-grid"><div class="form-field"><label for="result-round">Kolo</label><select id="result-round" name="round">${[1,2,3,4,5,6].map(round => `<option value="${round}" ${state.adminRound === String(round) ? "selected" : ""}>${round}. kolo</option>`).join("")}</select></div><div class="form-field"><label for="result-discipline">Disciplina</label><select id="result-discipline" name="discipline"><option value="pistol" ${state.adminDiscipline === "pistol" ? "selected" : ""}>Pištolj</option><option value="revolver" ${state.adminDiscipline === "revolver" ? "selected" : ""}>Revolver</option></select></div><div class="form-field full"><label for="result-shooter">Natjecatelj</label><select id="result-shooter" name="shooter">${getShooters().map(item => `<option value="${item.id}" ${shooter?.id === item.id ? "selected" : ""}>${esc(item.name)} · ${esc(item.club)}</option>`).join("")}</select></div><div class="form-field"><label for="result-precision">Precizna paljba</label><input id="result-precision" name="precision" type="number" inputmode="numeric" min="0" max="100" required value="${existing?.precision ?? ""}" placeholder="0 – 100"></div><div class="form-field"><label for="result-rapid">Brza paljba</label><input id="result-rapid" name="rapid" type="number" inputmode="numeric" min="0" max="100" required value="${existing?.rapid ?? ""}" placeholder="0 – 100"></div><div class="form-field full"><div class="result-live-total"><span>Ukupan rezultat</span><strong id="result-total-preview">${existing?.total ?? 0}</strong><small>Precizna + brza paljba · maksimalno 200</small></div></div></form>`,
+      body: `<form id="result-form" class="form-grid"><div class="form-field"><label for="result-round">Kolo</label><select id="result-round" name="round">${Array.from({ length: activeLeague().rounds }, (_, index) => index + 1).map(round => `<option value="${round}" ${state.adminRound === String(round) ? "selected" : ""}>${round}. kolo</option>`).join("")}</select></div><div class="form-field"><label for="result-discipline">Disciplina</label><select id="result-discipline" name="discipline"><option value="pistol" ${state.adminDiscipline === "pistol" ? "selected" : ""}>Pištolj</option><option value="revolver" ${state.adminDiscipline === "revolver" ? "selected" : ""}>Revolver</option></select></div><div class="form-field full"><label for="result-shooter">Natjecatelj</label><select id="result-shooter" name="shooter">${getShooters().map(item => `<option value="${item.id}" ${shooter?.id === item.id ? "selected" : ""}>${esc(item.name)} · ${esc(item.club)}</option>`).join("")}</select></div><div class="form-field"><label for="result-precision">Precizna paljba</label><input id="result-precision" name="precision" type="number" inputmode="numeric" min="0" max="100" required value="${existing?.precision ?? ""}" placeholder="0 – 100"></div><div class="form-field"><label for="result-rapid">Brza paljba</label><input id="result-rapid" name="rapid" type="number" inputmode="numeric" min="0" max="100" required value="${existing?.rapid ?? ""}" placeholder="0 – 100"></div><div class="form-field full"><div class="result-live-total"><span>Ukupan rezultat</span><strong id="result-total-preview">${existing?.total ?? 0}</strong><small>Precizna + brza paljba · maksimalno 200</small></div></div></form>`,
       footer: `<button class="button button-secondary" data-action="close-modal">Odustani</button><button class="button button-primary" type="submit" form="result-form">${icon("check")} Spremi i izračunaj</button>`
     });
     updateResultPreview();
@@ -652,6 +831,17 @@
     document.getElementById("result-precision").value = result?.precision ?? "";
     document.getElementById("result-rapid").value = result?.rapid ?? "";
     updateResultPreview();
+  }
+
+  function openEditShooter(shooterId) {
+    const shooter = getShooters(true).find(item => item.id === shooterId);
+    if (!shooter) return;
+    openModal({
+      title: "Uredi profil natjecatelja",
+      subtitle: "Rezultati i rang ostaju povezani s istim profilom.",
+      body: `<form id="edit-shooter-form" class="form-grid" data-id="${shooter.id}"><div class="form-field full"><label for="edit-shooter-name">Ime i prezime</label><input id="edit-shooter-name" name="name" required maxlength="80" value="${esc(shooter.name)}"></div><div class="form-field full"><label for="edit-shooter-club">Klub</label><select id="edit-shooter-club" name="club">${DATA.clubs.map(club => `<option ${shooter.club === club.name ? "selected" : ""}>${esc(club.name)}</option>`).join("")}</select></div><div class="form-field full"><div class="info-note">${icon("info")}<span>Fotografija se mijenja kroz javni profil natjecatelja. Promjena imena ili kluba ne briše rezultate.</span></div></div></form>`,
+      footer: `<button class="button button-secondary" data-action="close-modal">Odustani</button><button class="button button-primary" type="submit" form="edit-shooter-form">${icon("check")} Spremi promjene</button>`
+    });
   }
 
   function openNewShooter() {
@@ -675,26 +865,112 @@
   }
 
   function confirmDeleteShooter(shooterId) {
-    const shooter = getShooters().find(item => item.id === shooterId && item.custom);
+    const shooter = getShooters(true).find(item => item.id === shooterId);
     if (!shooter) return;
     openModal({
       title: "Ukloni natjecatelja?",
       subtitle: esc(shooter.name),
-      body: `<p class="article-content">Profil i svi lokalno uneseni rezultati ovog natjecatelja bit će uklonjeni.</p>`,
+      body: `<p class="article-content">Profil će biti skriven iz lige, ali rezultati ostaju sačuvani. Natjecatelja možete vratiti u bilo kojem trenutku.</p>`,
       footer: `<button class="button button-secondary" data-action="close-modal">Odustani</button><button class="button button-danger" data-action="confirm-delete-shooter" data-id="${shooter.id}">${icon("trash")} Ukloni natjecatelja</button>`
+    });
+  }
+
+  function printDocument({ title, subtitle, columns, rows, notes = "" }) {
+    const cell = value => `<td>${esc(value)}</td>`;
+    const html = `<!doctype html><html lang="hr"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+      @page { size: A4; margin: 13mm; }
+      * { box-sizing: border-box; }
+      body { margin: 0; color: #17231f; font-family: Arial, sans-serif; font-size: 10pt; }
+      header { display: flex; align-items: center; gap: 15px; padding-bottom: 12px; border-bottom: 2px solid #173c32; margin-bottom: 16px; }
+      img { width: 58px; height: 58px; object-fit: cover; border-radius: 50%; }
+      h1 { margin: 0 0 4px; font-size: 19pt; }
+      h2 { margin: 0; color: #8b6d31; font-size: 11pt; font-weight: 400; }
+      .meta { display: flex; justify-content: space-between; gap: 15px; margin: 10px 0 16px; color: #52615a; font-size: 9pt; }
+      .metrics { display: flex; gap: 20px; margin: 12px 0 18px; }
+      .metrics div { padding: 7px 12px; border: 1px solid #ccd4ce; border-radius: 5px; }
+      table { width: 100%; border-collapse: collapse; }
+      thead { display: table-header-group; }
+      tr { break-inside: avoid; page-break-inside: avoid; }
+      th { padding: 7px 8px; background: #e7ede8; border: 1px solid #b9c5bc; font-size: 8pt; text-align: left; text-transform: uppercase; letter-spacing: .4px; }
+      td { padding: 7px 8px; border: 1px solid #ccd4ce; font-size: 9pt; }
+      tr:nth-child(even) td { background: #f5f7f4; }
+      td:first-child { text-align: center; width: 34px; font-weight: 700; }
+      td:last-child { font-weight: 700; }
+      .notes { margin-top: 18px; padding-top: 10px; border-top: 1px solid #ccd4ce; color: #52615a; font-size: 8.5pt; line-height: 1.55; }
+      footer { display: flex; justify-content: space-between; gap: 25px; margin-top: 28px; font-size: 8pt; }
+      footer span { flex: 1; padding-top: 8px; border-top: 1px solid #9faea4; text-align: center; }
+      @media print { body { print-color-adjust: exact; -webkit-print-color-adjust: exact; } }
+    </style></head><body><header><img src="assets/liga-logo.jpeg" alt="RSL"><div><h1>${esc(title)}</h1><h2>${esc(subtitle)}</h2></div></header><div class="meta"><span>Sezona ${esc(activeLeague().season)}</span><span>Ispisano: ${new Intl.DateTimeFormat("hr-HR", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date())}</span></div>${notes ? `<div class="metrics">${notes}</div>` : ""}<table><thead><tr>${columns.map(column => `<th>${esc(column)}</th>`).join("")}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(cell).join("")}</tr>`).join("")}</tbody></table><footer><span>Rukovoditelj natjecanja</span><span>Tehnički delegat</span><span>Glavni sudac</span></footer></body></html>`;
+    state.printJob = { title, html };
+    openModal({
+      title: "Pregled A4 ispisa",
+      subtitle: `${title} · ${subtitle}`,
+      wide: true,
+      body: `<iframe class="a4-preview" title="Pregled dokumenta za ispis" srcdoc="${esc(html)}"></iframe>`,
+      footer: `<button class="button button-secondary" data-action="close-modal">Zatvori</button><button class="button button-primary" data-action="print-now">${icon("file")} Ispis / Spremi PDF</button>`
+    });
+  }
+
+  function startPrint() {
+    if (!state.printJob) return;
+    const printable = window.open("", "_blank");
+    if (!printable) return toast("Preglednik je blokirao prozor za ispis. Dopustite skočne prozore i pokušajte ponovno.");
+    printable.document.write(state.printJob.html);
+    printable.document.close();
+    printable.focus();
+    setTimeout(() => printable.print(), 400);
+  }
+
+  function printStandings() {
+    const labels = { pistol: "Pištolj", revolver: "Revolver", overall: "Sveukupno" };
+    printDocument({
+      title: activeLeague().fullName,
+      subtitle: `${labels[state.discipline]} · ${state.round === "season" ? `poredak sezone — ${activeLeague().bestOf} najboljih kola` : `${state.round}. kolo`}`,
+      columns: ["#", "Natjecatelj", "Klub", "Precizna", "Brza", "Ukupno"],
+      rows: standings(state.discipline, state.round).map((shooter, index) => [index + 1, shooter.name, shooter.club, shooter.result.precision, shooter.result.rapid, shooter.result.total]),
+      notes: `<div><strong>${standings(state.discipline, state.round).length}</strong> natjecatelja</div><div>Najbolji rezultat: <strong>${standings(state.discipline, state.round)[0]?.result.total || "—"}</strong></div>`
+    });
+  }
+
+  function printMembers() {
+    const members = getShooters().filter(shooter => `${shooter.name} ${shooter.club}`.toLowerCase().includes(state.memberQuery.toLowerCase()) && (state.memberClub === "Svi klubovi" || shooter.club === state.memberClub));
+    printDocument({
+      title: activeLeague().fullName,
+      subtitle: state.memberClub === "Svi klubovi" ? "Svi klubovi" : state.memberClub,
+      columns: ["#", "Ime i prezime", "Klub", "Discipline", "Rang", "Najbolji zbroj"],
+      rows: members.map((shooter, index) => {
+        const overall = seasonResult(shooter, "overall");
+        const disciplines = ["pistol", "revolver"].filter(key => seasonResult(shooter, key));
+        const primary = overall ? "overall" : disciplines[0] || "pistol";
+        const best = overall?.total || Math.max(0, ...disciplines.map(key => seasonResult(shooter, key)?.total || 0));
+        const rank = disciplines.length ? standings(primary, "season").findIndex(item => item.id === shooter.id) + 1 : "—";
+        return [index + 1, shooter.name, shooter.club, disciplines.map(key => key === "pistol" ? "Pištolj" : "Revolver").join(", ") || "—", rank, best || "—"];
+      })
+    });
+  }
+
+  function printAdminRound() {
+    const shooters = getShooters().map(shooter => ({ ...shooter, result: resultFor(shooter, state.adminDiscipline, state.adminRound) })).filter(shooter => shooter.result);
+    printDocument({
+      title: activeLeague().fullName,
+      subtitle: `${state.adminRound}. kolo · ${state.adminDiscipline === "pistol" ? "Pištolj" : "Revolver"}`,
+      columns: ["#", "Natjecatelj", "Klub", "Precizna", "Brza", "Ukupno"],
+      rows: standings(state.adminDiscipline, state.adminRound).map((shooter, index) => [index + 1, shooter.name, shooter.club, shooter.result.precision, shooter.result.rapid, shooter.result.total]),
+      notes: `<div>Uneseno rezultata: <strong>${shooters.length}</strong></div><div>Kolo: <strong>${state.adminRound}</strong></div>`
     });
   }
 
   function exportData() {
     const payload = {
       application: "RSL",
-      version: 1,
+      version: 2,
+      league: activeLeague(),
       exportedAt: new Date().toISOString(),
       results: getResults(),
       customShooters: store.get("shooters", []),
       posts: store.get("posts", []),
       events: store.get("events", []),
-      teams: store.get("teams", []),
+      teams: getTeams(),
       documents: getUploadedDocs(),
       photos: Object.fromEntries(Object.keys(localStorage).filter(key => key.startsWith("rsl_photo_")).map(key => [key, store.get(key.slice(4), null)]))
     };
@@ -865,7 +1141,7 @@
 
   async function syncOnline(showPanel = false) {
     try {
-      await window.RSL_ONLINE.pull();
+      await window.RSL_ONLINE.pull(activeLeagueId());
       if (!showPanel) closeModal();
       render();
       toast("Podaci su sinkronizirani sa Supabaseom.");
@@ -899,8 +1175,8 @@
     });
     try {
       toast("Prijenos podataka je u tijeku...");
-      const summary = await window.RSL_ONLINE.migrate({ shooters: getShooters(), results, posts: store.get("posts", []), events: store.get("events", []) });
-      await window.RSL_ONLINE.pull();
+      const summary = await window.RSL_ONLINE.migrate({ shooters: getShooters(), results, posts: store.get("posts", []), events: store.get("events", []) }, activeLeagueId());
+      await window.RSL_ONLINE.pull(activeLeagueId());
       closeModal(); render();
       toast(`Prijenos završen: ${summary.shooters} profila i ${summary.results} rezultata.`);
     } catch (error) { toast(`Prijenos je prekinut: ${error.message}`); }
@@ -913,7 +1189,7 @@
     try {
       await action();
       if (onSynced) onSynced();
-      await window.RSL_ONLINE.pull();
+      await window.RSL_ONLINE.pull(activeLeagueId());
       return true;
     } catch (error) {
       toast(`Lokalno je spremljeno, ali online upis nije uspio: ${error.message}`);
@@ -983,8 +1259,18 @@
     else if (action === "league-mode") { state.leagueMode = value; render(); }
     else if (action === "stats-discipline") { state.statsDiscipline = value; render(); }
     else if (action === "stats-round") { state.statsRound = value; render(); }
+    else if (action === "new-league") openLeagueForm();
+    else if (action === "edit-league") openLeagueForm(actionEl.dataset.id);
+    else if (action === "switch-league") await switchLeague(value);
+    else if (action === "archive-league") {
+      const league = getLeagues().find(item => item.id === actionEl.dataset.id);
+      if (league) { league.status = "Arhivirano"; saveLeagueMetadata(league); await pushOnline(() => window.RSL_ONLINE.upsertLeague(league)); if (activeLeagueId() === league.id) store.set("active_league", "rsl"); render(); toast("Natjecanje je arhivirano."); }
+    }
     else if (action === "admin-tab") { state.adminTab = value; render(); }
     else if (action === "admin-discipline") { state.adminDiscipline = value; render(); }
+    else if (action === "agent-parse") parseAgentCommand();
+    else if (action === "agent-save") await saveAgentResults();
+    else if (action === "agent-listen") startAgentListening();
     else if (action === "new-result") openResultForm();
     else if (action === "edit-result") openResultForm(actionEl.dataset.id);
     else if (action === "delete-result") confirmDeleteResult(actionEl.dataset.id);
@@ -997,22 +1283,31 @@
         else delete results[round][actionEl.dataset.id][discipline];
         if (!Object.values(results[round][actionEl.dataset.id]).some(Boolean)) delete results[round][actionEl.dataset.id];
         if (!Object.keys(results[round]).length) delete results[round];
-        store.set("results", results);
-        await pushOnline(() => window.RSL_ONLINE.deleteResult(round, actionEl.dataset.id, discipline));
+        setLeagueResults(results);
+        await pushOnline(() => window.RSL_ONLINE.deleteResult(round, actionEl.dataset.id, discipline, activeLeagueId()));
       }
       closeModal(); render(); toast("Rezultat je obrisan i poredak ponovno izračunan.");
     }
     else if (action === "new-shooter") openNewShooter();
+    else if (action === "edit-shooter") openEditShooter(actionEl.dataset.id);
+    else if (action === "restore-shooter") {
+      const shooter = getShooters(true).find(item => item.id === actionEl.dataset.id);
+      store.set("deleted_shooters", store.get("deleted_shooters", []).filter(id => id !== actionEl.dataset.id));
+      if (shooter) await pushOnline(() => window.RSL_ONLINE.upsertShooter({ ...shooter, isPublic: true }));
+      render(); toast("Natjecatelj je ponovno aktivan.");
+    }
     else if (action === "delete-shooter") confirmDeleteShooter(actionEl.dataset.id);
     else if (action === "confirm-delete-shooter") {
-      store.set("shooters", store.get("shooters", []).filter(shooter => shooter.id !== actionEl.dataset.id));
-      const results = getResults();
-      Object.values(results).forEach(round => delete round[actionEl.dataset.id]);
-      store.set("results", results);
-      store.set(`photo_${actionEl.dataset.id}`, null);
+      const deleted = store.get("deleted_shooters", []);
+      if (!deleted.includes(actionEl.dataset.id)) deleted.push(actionEl.dataset.id);
+      store.set("deleted_shooters", deleted);
       await pushOnline(() => window.RSL_ONLINE.deleteShooter(actionEl.dataset.id));
-      closeModal(); render(); toast("Natjecatelj je uklonjen.");
+      closeModal(); render(); toast("Profil je skriven. Rezultati su sačuvani.");
     }
+    else if (action === "print-standings") printStandings();
+    else if (action === "print-members") printMembers();
+    else if (action === "print-admin") printAdminRound();
+    else if (action === "print-now") startPrint();
     else if (action === "export-data") exportData();
     else if (action === "new-team") openNewTeam();
     else if (action === "new-event") openNewEvent();
@@ -1096,13 +1391,26 @@
       const input = document.getElementById("chat-input");
       const text = input.value.trim();
       if (!text) return;
-      const messages = getMessages(state.channel);
+      const onlineChannel = state.channel === "liga" ? `league_${activeLeagueId()}` : state.channel;
+      const fallback = state.channel === "liga" && activeLeagueId() === "rsl" ? DATA.messages.liga : state.channel === "klub" ? (DATA.messages.klub || []) : [];
+      const messages = store.get(`chat_${onlineChannel}`, fallback);
       const message = { author: "Bruno K.", time: new Intl.DateTimeFormat("hr-HR", { hour: "2-digit", minute: "2-digit" }).format(new Date()), text, own: true };
       messages.push(message);
-      store.set(`chat_${state.channel}`, messages);
+      store.set(`chat_${onlineChannel}`, messages);
       render();
-      await pushOnline(() => window.RSL_ONLINE.addMessage(state.channel, message), { admin: false, onSynced: () => store.set(`chat_${state.channel}`, store.get(`chat_${state.channel}`, DATA.messages[state.channel] || []).filter(item => !(item.author === message.author && item.time === message.time && item.text === message.text && item.own))) });
+      await pushOnline(() => window.RSL_ONLINE.addMessage(onlineChannel, message, activeLeagueId()), { admin: false, onSynced: () => store.set(`chat_${onlineChannel}`, store.get(`chat_${onlineChannel}`, []).filter(item => !(item.author === message.author && item.time === message.time && item.text === message.text && item.own))) });
       render();
+      return;
+    }
+    if (form.id === "league-form") {
+      const fd = new FormData(form);
+      const id = form.dataset.id || `league-${slug(fd.get("name"))}-${Date.now()}`;
+      const league = { id, name: String(fd.get("name")).trim(), fullName: String(fd.get("fullName")).trim(), type: fd.get("type"), season: String(fd.get("season")).trim(), rounds: Number(fd.get("rounds")), bestOf: Number(fd.get("bestOf")), status: fd.get("status"), custom: id !== "rsl" };
+      if (league.rounds < 1 || league.bestOf < 1 || league.bestOf > league.rounds) return toast("Broj najboljih kola mora biti između 1 i ukupnog broja kola.");
+      saveLeagueMetadata(league);
+      await pushOnline(() => window.RSL_ONLINE.upsertLeague(league));
+      store.set("active_league", id);
+      closeModal(); render(); toast("Natjecanje je spremljeno i otvoreno.");
       return;
     }
     if (form.id === "result-form") {
@@ -1113,17 +1421,31 @@
       const precision = Number(fd.get("precision"));
       const rapid = Number(fd.get("rapid"));
       if (![precision, rapid].every(value => Number.isFinite(value) && value >= 0 && value <= 100)) return toast("Rezultati moraju biti između 0 i 100.");
-      const results = getResults();
-      const roundResults = results[round] || {};
-      roundResults[shooterId] = { ...roundResults[shooterId], [discipline]: { precision, rapid, total: precision + rapid } };
-      results[round] = roundResults;
-      store.set("results", results);
-      await pushOnline(() => window.RSL_ONLINE.upsertResult(round, shooterId, discipline, { precision, rapid, total: precision + rapid }));
+      await saveResultEntry({ shooterId, round, discipline, precision, rapid });
       state.adminRound = round;
       state.adminDiscipline = discipline;
       state.round = round;
       state.statsRound = round;
       closeModal(); render(); toast("Rezultat je spremljen. Motor je ažurirao ligu.");
+      return;
+    }
+    if (form.id === "edit-shooter-form") {
+      const fd = new FormData(form);
+      const id = form.dataset.id;
+      const shooter = getShooters(true).find(item => item.id === id);
+      if (!shooter) return;
+      const name = String(fd.get("name")).trim();
+      const club = String(fd.get("club"));
+      const overrides = store.get("shooter_overrides", {});
+      overrides[id] = { name, club };
+      store.set("shooter_overrides", overrides);
+      if (shooter.custom) {
+        const custom = store.get("shooters", []);
+        const index = custom.findIndex(item => item.id === id);
+        if (index >= 0) { custom[index].name = name; custom[index].club = club; store.set("shooters", custom); }
+      }
+      await pushOnline(() => window.RSL_ONLINE.upsertShooter({ ...shooter, name, club, isPublic: !shooter.deleted }));
+      closeModal(); render(); toast("Profil natjecatelja je ažuriran.");
       return;
     }
     if (form.id === "shooter-form") {
@@ -1147,12 +1469,12 @@
         catch { return toast("Fotografiju nije moguće obraditi. Odaberite drugu sliku."); }
       }
       const posts = store.get("posts", []);
-      const post = { id: `post-${Date.now()}`, title: fd.get("title"), category: fd.get("category"), round: fd.get("round"), image: "none", customImage, excerpt: fd.get("excerpt"), content: fd.get("content"), author: "Bruno K.", date: new Date().toISOString().slice(0, 10), readTime: Math.max(1, Math.ceil(String(fd.get("content")).split(/\s+/).length / 180)) };
+      const post = { id: `post-${Date.now()}`, title: fd.get("title"), category: fd.get("category"), round: fd.get("round"), image: "none", customImage, excerpt: fd.get("excerpt"), content: fd.get("content"), author: "Bruno K.", leagueId: activeLeagueId(), date: new Date().toISOString().slice(0, 10), readTime: Math.max(1, Math.ceil(String(fd.get("content")).split(/\s+/).length / 180)) };
       posts.unshift(post);
       if (!store.set("posts", posts)) return toast("Lokalna pohrana je puna. Preuzmite sigurnosnu kopiju i uklonite starije sadržaje.");
       await pushOnline(async () => {
         const remoteImage = customImage ? await window.RSL_ONLINE.uploadFile("post-images", `${post.id}.jpg`, customImage) : null;
-        await window.RSL_ONLINE.addPost({ ...post, customImage: remoteImage });
+        await window.RSL_ONLINE.addPost({ ...post, customImage: remoteImage }, activeLeagueId());
       }, { onSynced: () => store.set("posts", store.get("posts", []).filter(item => item.id !== post.id)) });
       closeModal(); state.newsFilter = "Sve"; navigate("vijesti"); render(); toast("Zapis s natjecanja je objavljen.");
       return;
@@ -1160,19 +1482,19 @@
     if (form.id === "event-form") {
       const fd = new FormData(form);
       const events = store.get("events", []);
-      const event = { id: `event-${Date.now()}`, title: fd.get("title"), subtitle: "Kalendar lige", date: fd.get("date"), time: fd.get("time"), location: fd.get("location"), discipline: fd.get("discipline"), description: fd.get("description"), status: "Nadolazeće" };
+      const event = { id: `event-${Date.now()}`, title: fd.get("title"), subtitle: "Kalendar lige", date: fd.get("date"), time: fd.get("time"), location: fd.get("location"), discipline: fd.get("discipline"), description: fd.get("description"), status: "Nadolazeće", leagueId: activeLeagueId() };
       events.push(event);
       store.set("events", events);
-      await pushOnline(() => window.RSL_ONLINE.addEvent(event), { onSynced: () => store.set("events", store.get("events", []).filter(item => item.id !== event.id)) });
+      await pushOnline(() => window.RSL_ONLINE.addEvent(event, activeLeagueId()), { onSynced: () => store.set("events", store.get("events", []).filter(item => item.id !== event.id)) });
       closeModal(); navigate("natjecanja"); render(); toast("Natjecanje je dodano u kalendar.");
     }
     if (form.id === "team-form") {
       const fd = new FormData(form);
       const members = fd.getAll("members");
       if (!members.length) return toast("Odaberite barem jednog člana ekipe.");
-      const teams = store.get("teams", []);
+      const teams = getTeams();
       teams.push({ id: `team-${Date.now()}`, name: fd.get("name"), club: fd.get("club"), discipline: fd.get("discipline"), members });
-      store.set("teams", teams); state.discipline = fd.get("discipline"); closeModal(); render(); toast("Ekipa je prijavljena.");
+      setTeams(teams); state.discipline = fd.get("discipline"); closeModal(); render(); toast("Ekipa je prijavljena.");
     }
     if (form.id === "document-form") {
       const fd = new FormData(form);
@@ -1182,12 +1504,12 @@
       try {
         await idbSet(id, file);
         const docs = store.get("documents", []);
-        const doc = { id, title: fd.get("title"), category: fd.get("category"), type: file.name.split(".").pop().toUpperCase(), size: file.size > 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.ceil(file.size / 1024)} KB`, filename: file.name, uploaded: true };
+        const doc = { id, title: fd.get("title"), category: fd.get("category"), type: file.name.split(".").pop().toUpperCase(), size: file.size > 1048576 ? `${(file.size / 1048576).toFixed(1)} MB` : `${Math.ceil(file.size / 1024)} KB`, filename: file.name, uploaded: true, leagueId: activeLeagueId() };
         docs.unshift(doc);
         store.set("documents", docs);
         await pushOnline(async () => {
           const path = await window.RSL_ONLINE.uploadDocument(id, file);
-          await window.RSL_ONLINE.addDocument({ ...doc, path });
+          await window.RSL_ONLINE.addDocument({ ...doc, path }, activeLeagueId());
         }, { onSynced: () => store.set("documents", store.get("documents", []).filter(item => item.id !== id)) });
         closeModal(); render(); toast("Dokument je spremljen u preglednik.");
       } catch { toast("Datoteku nije moguće spremiti."); }
@@ -1208,8 +1530,18 @@
   window.addEventListener("beforeinstallprompt", event => { event.preventDefault(); deferredInstallPrompt = event; });
   window.addEventListener("appinstalled", () => { deferredInstallPrompt = null; toast("RSL je instaliran na početni zaslon."); });
   if (window.RSL_ONLINE.enabled()) {
-    window.RSL_ONLINE.pull().then(render).catch(() => {});
-    setInterval(() => { if (window.RSL_ONLINE.enabled() && !document.hidden) window.RSL_ONLINE.pull().then(render).catch(() => {}); }, 30000);
+    window.RSL_ONLINE.pull(activeLeagueId()).then(render).catch(() => {});
+    setInterval(async () => {
+      if (!window.RSL_ONLINE.enabled() || document.hidden) return;
+      const cache = onlineCache();
+      const before = JSON.stringify([cache.shooters, cache.results, cache.leagueResults, cache.posts, cache.events, cache.messages, cache.documents, cache.leagues]);
+      try {
+        await window.RSL_ONLINE.pull(activeLeagueId());
+        const updated = onlineCache();
+        const after = JSON.stringify([updated.shooters, updated.results, updated.leagueResults, updated.posts, updated.events, updated.messages, updated.documents, updated.leagues]);
+        if (before !== after) render();
+      } catch {}
+    }, 30000);
   }
   if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
   render();

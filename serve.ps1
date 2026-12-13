@@ -1,4 +1,4 @@
-param([int]$Port = 8765)
+param([int]$Port = 8888)
 
 $root = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Any, $Port)
@@ -37,6 +37,8 @@ try {
   while ($listener.Server.IsBound) {
     $client = $listener.AcceptTcpClient()
     try {
+      $client.ReceiveTimeout = 5000
+      $client.SendTimeout = 5000
       $stream = $client.GetStream()
       $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::ASCII, $false, 1024, $true)
       $requestLine = $reader.ReadLine()

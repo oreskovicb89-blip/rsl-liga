@@ -20,7 +20,7 @@
   }
 
   function emptyCache() {
-    return { shooters: [], results: {}, posts: [], events: [], messages: {}, documents: [], lastSync: null };
+    return { shooters: [], results: {}, posts: [], events: [], messages: {}, documents: [], leagues: [], lastSync: null };
   }
 
   function enabled() {
@@ -127,14 +127,15 @@
     localStorage.removeItem("rsl_online_admin");
   }
 
-  async function pull() {
-    const [shooterRows, resultRows, postRows, eventRows, messageRows, documentRows] = await Promise.all([
+  async function pull(leagueId = "rsl") {
+    const [shooterRows, resultRows, postRows, eventRows, messageRows, documentRows, leagueRows] = await Promise.all([
       request("/rest/v1/shooters?select=id,name,club_id,photo_url,is_public&is_public=eq.true&order=name.asc"),
-      request("/rest/v1/results?select=shooter_id,round_id,discipline,precision,rapid,total"),
-      request("/rest/v1/posts?select=id,title,category,round_id,excerpt,content,image_path,author_name,published_at&order=published_at.desc"),
-      request("/rest/v1/events?select=id,title,subtitle,event_date,event_time,location,discipline,description,status&order=event_date.desc"),
-      request("/rest/v1/messages?select=id,channel,author_id,author_name,body,created_at&order=created_at.asc"),
-      request("/rest/v1/documents?select=id,title,category,file_path,file_type,size_label,created_at&order=created_at.desc")
+      request(`/rest/v1/results?select=shooter_id,round_id,discipline,precision,rapid,total&league_id=eq.${encodeURIComponent(leagueId)}`),
+      request(`/rest/v1/posts?select=id,title,category,round_id,excerpt,content,image_path,author_name,published_at&order=published_at.desc&league_id=eq.${encodeURIComponent(leagueId)}`),
+      request(`/rest/v1/events?select=id,title,subtitle,event_date,event_time,location,discipline,description,status&order=event_date.desc&league_id=eq.${encodeURIComponent(leagueId)}`),
+      request(`/rest/v1/messages?select=id,channel,author_id,author_name,body,created_at&order=created_at.asc&or=(league_id.eq.${encodeURIComponent(leagueId)},channel.eq.klub)`),
+      request(`/rest/v1/documents?select=id,title,category,file_path,file_type,size_label,created_at&order=created_at.desc&league_id=eq.${encodeURIComponent(leagueId)}`),
+      request("/rest/v1/leagues?select=id,name,full_name,type,season,rounds,best_of,status")
     ]);
     const results = {};
     resultRows.forEach(row => {
@@ -150,44 +151,54 @@
     cache = {
       shooters: shooterRows.map(row => ({ id: row.id, name: row.name, club: clubName(row.club_id), photoUrl: publicFile("profile-photos", row.photo_url), remote: true, disciplines: { pistol: null, revolver: null } })),
       results,
+      leagueResults: { [leagueId]: results },
       posts: postRows.map(row => ({ id: row.id, title: row.title, category: row.category, round: row.round_id, excerpt: row.excerpt, content: row.content, customImage: publicFile("post-images", row.image_path), image: "none", author: row.author_name, date: row.published_at.slice(0, 10), readTime: Math.max(1, Math.ceil(row.content.split(/\s+/).length / 180)), remote: true })),
       events: eventRows.map(row => ({ id: row.id, title: row.title, subtitle: row.subtitle, date: row.event_date || "", time: row.event_time || "", location: row.location, discipline: row.discipline, description: row.description, status: row.status, remote: true })),
       messages,
       documents: documentRows.map(row => ({ id: row.id, title: row.title, category: row.category, path: publicFile("documents", row.file_path), type: row.file_type, size: row.size_label, date: row.created_at?.slice(0, 10), remote: true })),
+      leagues: leagueRows.map(row => ({ id: row.id, name: row.name, fullName: row.full_name, type: row.type, season: row.season, rounds: row.rounds, bestOf: row.best_of, status: row.status })),
       lastSync: new Date().toISOString()
     };
     write(CACHE_KEY, cache);
     return cache;
   }
 
-  async function upsertResult(round, shooterId, discipline, result) {
-    return request("/rest/v1/results?on_conflict=shooter_id,round_id,discipline", {
+  async function upsertResult(round, shooterId, discipline, result, leagueId = "rsl") {
+    return request("/rest/v1/results?on_conflict=shooter_id,league_id,round_id,discipline", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=representation" },
-      body: { shooter_id: shooterId, round_id: Number(round), discipline, precision: result.precision, rapid: result.rapid }
+      body: { shooter_id: shooterId, league_id: leagueId, round_id: Number(round), discipline, precision: result.precision, rapid: result.rapid }
     });
   }
 
-  async function deleteResult(round, shooterId, discipline) {
-    return request(`/rest/v1/results?shooter_id=eq.${encodeURIComponent(shooterId)}&round_id=eq.${Number(round)}&discipline=eq.${discipline}`, { method: "DELETE" });
+  async function deleteResult(round, shooterId, discipline, leagueId = "rsl") {
+    return request(`/rest/v1/results?shooter_id=eq.${encodeURIComponent(shooterId)}&league_id=eq.${encodeURIComponent(leagueId)}&round_id=eq.${Number(round)}&discipline=eq.${discipline}`, { method: "DELETE" });
+  }
+
+  async function upsertLeague(league) {
+    return request("/rest/v1/leagues?on_conflict=id", {
+      method: "POST",
+      headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+      body: { id: league.id, name: league.name, full_name: league.fullName, type: league.type, season: league.season, rounds: league.rounds, best_of: league.bestOf, status: league.status }
+    });
   }
 
   async function upsertShooter(shooter) {
     return request("/rest/v1/shooters?on_conflict=id", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=representation" },
-      body: { id: shooter.id, name: shooter.name, club_id: clubId(shooter.club), is_public: true }
+      body: { id: shooter.id, name: shooter.name, club_id: clubId(shooter.club), is_public: shooter.isPublic ?? true }
     });
   }
 
   async function deleteShooter(id) {
-    return request(`/rest/v1/shooters?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
+    return request(`/rest/v1/shooters?id=eq.${encodeURIComponent(id)}`, { method: "PATCH", body: { is_public: false } });
   }
 
-  async function addPost(post) {
+  async function addPost(post, leagueId = "rsl") {
     return request("/rest/v1/posts", {
       method: "POST",
-      body: { title: post.title, category: post.category, round_id: post.round ? Number(post.round) : null, excerpt: post.excerpt, content: post.content, image_path: post.customImage || null, author_id: currentUser().id, author_name: post.author }
+      body: { title: post.title, category: post.category, league_id: leagueId, round_id: post.round ? Number(post.round) : null, excerpt: post.excerpt, content: post.content, image_path: post.customImage || null, author_id: currentUser().id, author_name: post.author }
     });
   }
 
@@ -195,24 +206,24 @@
     return request(`/rest/v1/posts?id=eq.${encodeURIComponent(id)}`, { method: "DELETE" });
   }
 
-  async function addEvent(event) {
+  async function addEvent(event, leagueId = "rsl") {
     return request("/rest/v1/events", {
       method: "POST",
-      body: { title: event.title, subtitle: event.subtitle, event_date: event.date || null, event_time: event.time || null, location: event.location, discipline: event.discipline, description: event.description, status: event.status, created_by: currentUser().id }
+      body: { title: event.title, subtitle: event.subtitle, league_id: leagueId, event_date: event.date || null, event_time: event.time || null, location: event.location, discipline: event.discipline, description: event.description, status: event.status, created_by: currentUser().id }
     });
   }
 
-  async function addMessage(channel, message) {
+  async function addMessage(channel, message, leagueId = "rsl") {
     return request("/rest/v1/messages", {
       method: "POST",
-      body: { channel, author_id: currentUser().id, author_name: message.author, body: message.text }
+      body: { channel, league_id: channel === "klub" ? "rsl" : leagueId, author_id: currentUser().id, author_name: message.author, body: message.text }
     });
   }
 
-  async function addDocument(doc) {
+  async function addDocument(doc, leagueId = "rsl") {
     return request("/rest/v1/documents", {
       method: "POST",
-      body: { title: doc.title, category: doc.category, file_path: doc.path, file_type: doc.type, size_label: doc.size, created_by: currentUser().id }
+      body: { title: doc.title, category: doc.category, league_id: leagueId, file_path: doc.path, file_type: doc.type, size_label: doc.size, created_by: currentUser().id }
     });
   }
 
@@ -240,7 +251,7 @@
     return path;
   }
 
-  async function migrate({ shooters, results, posts, events }) {
+  async function migrate({ shooters, results, posts, events }, leagueId = "rsl") {
     const summary = { shooters: 0, results: 0, posts: 0, events: 0 };
     for (const shooter of shooters) {
       await upsertShooter(shooter);
@@ -251,7 +262,7 @@
         for (const discipline of ["pistol", "revolver"]) {
           const result = disciplines[discipline];
           if (!result) continue;
-          await upsertResult(round, shooterId, discipline, result);
+          await upsertResult(round, shooterId, discipline, result, leagueId);
           summary.results++;
         }
       }
@@ -259,11 +270,11 @@
     for (const post of posts) {
       const remotePost = { ...post };
       if (remotePost.customImage?.startsWith("data:image")) remotePost.customImage = await uploadFile("post-images", `post-${Date.now()}-${summary.posts}.jpg`, remotePost.customImage);
-      await addPost(remotePost);
+      await addPost(remotePost, leagueId);
       summary.posts++;
     }
     for (const event of events) {
-      await addEvent(event);
+      await addEvent(event, leagueId);
       summary.events++;
     }
     return summary;
@@ -271,7 +282,7 @@
 
   window.RSL_ONLINE = {
     enabled, authenticated, isAdmin, currentUser, getCache, signIn, signOut, refreshSession, configure, disconnect, pull,
-    upsertResult, deleteResult, upsertShooter, deleteShooter, addPost, deletePost, addEvent, addMessage, addDocument,
+    upsertResult, deleteResult, upsertLeague, upsertShooter, deleteShooter, addPost, deletePost, addEvent, addMessage, addDocument,
     uploadFile, uploadProfilePhoto, removeProfilePhoto, uploadDocument, migrate, publicFile
   };
 })();
