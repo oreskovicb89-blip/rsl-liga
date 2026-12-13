@@ -47,6 +47,7 @@ create table if not exists public.leagues (
   rounds integer not null check (rounds between 1 and 100),
   best_of integer not null check (best_of between 1 and 100 and best_of <= rounds),
   status text not null default 'Aktivna',
+  format text not null default 'rsl',
   created_at timestamptz not null default now()
 );
 
@@ -56,8 +57,8 @@ create table if not exists public.results (
   league_id text not null default 'rsl' references public.leagues(id),
   round_id integer not null,
   discipline text not null check (discipline in ('pistol', 'revolver')),
-  precision smallint not null check (precision between 0 and 100),
-  rapid smallint not null check (rapid between 0 and 100),
+  precision smallint not null check (precision between 0 and 150),
+  rapid smallint not null check (rapid between 0 and 150),
   total smallint generated always as (precision + rapid) stored,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
