@@ -458,7 +458,7 @@
     });
     const maxClubAverage = Math.max(...clubStats.map(club => club.avg), 1);
     return `
-      <div class="page-intro"><div><h2>Liga kroz brojke</h2><p>${roundLabel} · prosjeci, raspodjela rezultata i usporedba klubova osnivača.</p></div><div class="page-intro-actions"><button class="button button-secondary" data-action="open-document" data-id="rezultati">${icon("file")} Izvorni rezultati</button></div></div>
+      <div class="page-intro"><div><h2>Liga kroz brojke</h2><p>${roundLabel} · prosjeci, raspodjela rezultata i usporedba klubova osnivača.</p></div>${activeLeagueId() === "rsl" ? `<div class="page-intro-actions"><button class="button button-secondary" data-action="open-document" data-id="rezultati">${icon("file")} Izvorni rezultati</button></div>` : ""}</div>
       ${filters}${progress}
       <div class="league-summary analytics-summary">
         <div class="card summary-card"><div><span>Natjecatelja u prikazu</span><strong>${rows.length}</strong></div>${icon("users")}</div>
