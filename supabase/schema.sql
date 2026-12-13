@@ -153,3 +153,9 @@ on conflict (id) do update set public = true;
 
 create policy "Slike i dokumenti su javno čitljivi" on storage.objects for select using (bucket_id in ('post-images', 'profile-photos', 'documents'));
 create policy "Administrator upravlja datotekama" on storage.objects for all to authenticated using (public.is_admin() and bucket_id in ('post-images', 'profile-photos', 'documents')) with check (public.is_admin() and bucket_id in ('post-images', 'profile-photos', 'documents'));
+
+grant usage on schema public to anon, authenticated;
+grant select on public.clubs, public.shooters, public.rounds, public.results, public.posts, public.events, public.messages, public.documents to anon, authenticated;
+grant select on public.admin_members to authenticated;
+grant insert, update, delete on public.clubs, public.shooters, public.rounds, public.results, public.posts, public.events, public.messages, public.documents to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
