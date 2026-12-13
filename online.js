@@ -43,6 +43,11 @@
     return cache;
   }
 
+  const CLUB_IDS = { "SK Svarog": "svarog", "GSK Rijeka": "gsk", "SK Protector": "protector", "SK Rijeka": "rijeka", "SK Rječina": "rjecina" };
+  const CLUB_NAMES = Object.fromEntries(Object.entries(CLUB_IDS).map(([name, id]) => [id, name]));
+  const clubId = name => CLUB_IDS[name] || name;
+  const clubName = id => CLUB_NAMES[id] || id;
+
   function publicFile(bucket, path) {
     if (!path) return null;
     if (/^https?:\/\//.test(path)) return path;
@@ -143,7 +148,7 @@
       messages[row.channel].push({ id: row.id, author: row.author_name, authorId: row.author_id, time: new Intl.DateTimeFormat("hr-HR", { hour: "2-digit", minute: "2-digit" }).format(new Date(row.created_at)), text: row.body, own: session?.user?.id === row.author_id });
     });
     cache = {
-      shooters: shooterRows.map(row => ({ id: row.id, name: row.name, club: row.club_id, photoUrl: publicFile("profile-photos", row.photo_url), remote: true, disciplines: { pistol: null, revolver: null } })),
+      shooters: shooterRows.map(row => ({ id: row.id, name: row.name, club: clubName(row.club_id), photoUrl: publicFile("profile-photos", row.photo_url), remote: true, disciplines: { pistol: null, revolver: null } })),
       results,
       posts: postRows.map(row => ({ id: row.id, title: row.title, category: row.category, round: row.round_id, excerpt: row.excerpt, content: row.content, customImage: publicFile("post-images", row.image_path), image: "none", author: row.author_name, date: row.published_at.slice(0, 10), readTime: Math.max(1, Math.ceil(row.content.split(/\s+/).length / 180)), remote: true })),
       events: eventRows.map(row => ({ id: row.id, title: row.title, subtitle: row.subtitle, date: row.event_date || "", time: row.event_time || "", location: row.location, discipline: row.discipline, description: row.description, status: row.status, remote: true })),
@@ -171,7 +176,7 @@
     return request("/rest/v1/shooters?on_conflict=id", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=representation" },
-      body: { id: shooter.id, name: shooter.name, club_id: shooter.club, is_public: true }
+      body: { id: shooter.id, name: shooter.name, club_id: clubId(shooter.club), is_public: true }
     });
   }
 
