@@ -1,0 +1,8 @@
+.env
+.env.*
+*.log
+Thumbs.db
+desktop.ini
+/WhatsApp Image*.jpeg
+/*.pdf
+/*.docx

@@ -1,0 +1,23 @@
+{
+  "id": "./index.html",
+  "name": "RSL · Riječka streljačka liga",
+  "short_name": "RSL",
+  "description": "Rezultati, natjecatelji, statistika i natjecanja Riječke streljačke lige.",
+  "lang": "hr",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f5f5f1",
+  "theme_color": "#102e27",
+  "categories": ["sports", "utilities"],
+  "icons": [
+    { "src": "assets/rsl-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/rsl-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Ljestvice", "url": "./index.html#liga", "icons": [{ "src": "assets/rsl-192.png", "sizes": "192x192" }] },
+    { "name": "Natjecatelji", "url": "./index.html#natjecatelji", "icons": [{ "src": "assets/rsl-192.png", "sizes": "192x192" }] },
+    { "name": "Chat", "url": "./index.html#chat", "icons": [{ "src": "assets/rsl-192.png", "sizes": "192x192" }] }
+  ]
+}
