@@ -45,8 +45,8 @@
 
   const CLUB_IDS = { "SK Svarog": "svarog", "GSK Rijeka": "gsk", "SK Protector": "protector", "SK Rijeka": "rijeka", "SK Rječina": "rjecina" };
   const CLUB_NAMES = Object.fromEntries(Object.entries(CLUB_IDS).map(([name, id]) => [id, name]));
-  const clubId = name => CLUB_IDS[name] || name;
-  const clubName = id => CLUB_NAMES[id] || id;
+  const clubId = name => CLUB_IDS[name] || window.WAGNER_DATA?.clubs.find(club => club.name === name)?.id || name;
+  const clubName = id => CLUB_NAMES[id] || window.WAGNER_DATA?.clubs.find(club => club.id === id)?.name || id;
 
   function publicFile(bucket, path) {
     if (!path) return null;
@@ -135,7 +135,7 @@
       request(`/rest/v1/events?select=id,title,subtitle,event_date,event_time,location,discipline,description,status&order=event_date.desc&league_id=eq.${encodeURIComponent(leagueId)}`),
       request(`/rest/v1/messages?select=id,channel,author_id,author_name,body,created_at&order=created_at.asc&or=(league_id.eq.${encodeURIComponent(leagueId)},channel.eq.klub)`),
       request(`/rest/v1/documents?select=id,title,category,file_path,file_type,size_label,created_at&order=created_at.desc&league_id=eq.${encodeURIComponent(leagueId)}`),
-      request("/rest/v1/leagues?select=id,name,full_name,type,season,rounds,best_of,status")
+      request("/rest/v1/leagues?select=id,name,full_name,type,season,rounds,best_of,status,format")
     ]);
     const results = {};
     resultRows.forEach(row => {
@@ -156,7 +156,7 @@
       events: eventRows.map(row => ({ id: row.id, title: row.title, subtitle: row.subtitle, date: row.event_date || "", time: row.event_time || "", location: row.location, discipline: row.discipline, description: row.description, status: row.status, remote: true })),
       messages,
       documents: documentRows.map(row => ({ id: row.id, title: row.title, category: row.category, path: publicFile("documents", row.file_path), type: row.file_type, size: row.size_label, date: row.created_at?.slice(0, 10), remote: true })),
-      leagues: leagueRows.map(row => ({ id: row.id, name: row.name, fullName: row.full_name, type: row.type, season: row.season, rounds: row.rounds, bestOf: row.best_of, status: row.status })),
+      leagues: leagueRows.map(row => ({ id: row.id, name: row.name, fullName: row.full_name, type: row.type, season: row.season, rounds: row.rounds, bestOf: row.best_of, status: row.status, format: row.format || "rsl" })),
       lastSync: new Date().toISOString()
     };
     write(CACHE_KEY, cache);
@@ -179,7 +179,7 @@
     return request("/rest/v1/leagues?on_conflict=id", {
       method: "POST",
       headers: { Prefer: "resolution=merge-duplicates,return=representation" },
-      body: { id: league.id, name: league.name, full_name: league.fullName, type: league.type, season: league.season, rounds: league.rounds, best_of: league.bestOf, status: league.status }
+      body: { id: league.id, name: league.name, full_name: league.fullName, type: league.type, season: league.season, rounds: league.rounds, best_of: league.bestOf, status: league.status, format: league.format || "rsl" }
     });
   }
 

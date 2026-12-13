@@ -37,3 +37,7 @@ Nakon pripreme projekta:
 Ako projekt već nije upisan u `online-config.js`, sinkronizacija nije aktivna dok se ne unesu stvarni projekt i javni ključ. Lokalni motor i lokalna pohrana rade neovisno o Supabaseu. Tajni `service_role` ključ ne smije se nikada staviti u aplikaciju ili GitHub repozitorij.
 
 Lokalni agent u **Administracija → Agent** prihvaća jednog ili više natjecatelja, svakog u zasebnom retku. Primjer: `Alen Grbac, pištolj 90 95, revolver 92 96, 2. kolo`. Nakon analize obavezno provjeri pregled prije spremanja. Ispisi ljestvica, članova i rezultata kola formatirani su za A4 i mogu se spremiti kao PDF kroz izbornik ispisa preglednika.
+
+## Wagner kup
+
+`wagner-data.js` sadrži 131 jedinstvenog natjecatelja, 76 povijesnih rezultata, 22 kluba i 17 ekipa iz izvornog Excela `docs/2. Wagner kup stari.xlsm`. Format `wagner300` koristi jedan zbroj precizne i brze paljbe do 300. `wagner-2026` je završena arhiva, a `wagner-2027` novo izdanje s istim popisom sudionika i praznim rezultatima. SQL migracija je u `supabase/wagner-import.sql`. Agent prihvaća i redoslijed `Kuduz Luka 133 147, 1. kolo` i `Luka Kuduz 133 147, 1. kolo`.
